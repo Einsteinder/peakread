@@ -9,19 +9,35 @@ type Mode = 'daily' | 'free'
 const BEST_KEY = 'peakread.bestFlow'
 const SESSIONS_KEY = 'peakread.sessions'
 
+function readStore(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writeStore(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Private browsing and some WebViews block storage; the session still plays.
+  }
+}
+
 function loadLang(): Lang {
-  const saved = localStorage.getItem('peakread.lang')
+  const saved = readStore('peakread.lang')
   if (saved === 'zh' || saved === 'en') return saved
   return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
 }
 
 function loadBest(): number {
-  const value = Number(localStorage.getItem(BEST_KEY) ?? '0')
+  const value = Number(readStore(BEST_KEY) ?? '0')
   return Number.isFinite(value) ? value : 0
 }
 
 function loadSessions(): number {
-  const value = Number(localStorage.getItem(SESSIONS_KEY) ?? '0')
+  const value = Number(readStore(SESSIONS_KEY) ?? '0')
   return Number.isFinite(value) ? value : 0
 }
 
@@ -29,24 +45,24 @@ export default function App() {
   const [lang, setLang] = useState<Lang>(loadLang)
   const [screen, setScreen] = useState<Screen>('home')
   const [mode, setMode] = useState<Mode>('daily')
-  const [hints, setHints] = useState(() => localStorage.getItem('peakread.hints') !== 'pure')
-  const [sound, setSound] = useState(() => localStorage.getItem('peakread.sound') !== 'off')
+  const [hints, setHints] = useState(() => readStore('peakread.hints') !== 'pure')
+  const [sound, setSound] = useState(() => readStore('peakread.sound') !== 'off')
   const [result, setResult] = useState<SessionResult | null>(null)
   const [copied, setCopied] = useState(false)
   const [bestFlow, setBestFlow] = useState(loadBest)
   const [sessions, setSessions] = useState(loadSessions)
 
   useEffect(() => {
-    localStorage.setItem('peakread.lang', lang)
+    writeStore('peakread.lang', lang)
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
   }, [lang])
 
   useEffect(() => {
-    localStorage.setItem('peakread.hints', hints ? 'coach' : 'pure')
+    writeStore('peakread.hints', hints ? 'coach' : 'pure')
   }, [hints])
 
   useEffect(() => {
-    localStorage.setItem('peakread.sound', sound ? 'on' : 'off')
+    writeStore('peakread.sound', sound ? 'on' : 'off')
   }, [sound])
 
   const start = (next: Mode) => {
@@ -90,8 +106,8 @@ export default function App() {
         onEnd={(session) => {
           const nextBest = Math.max(bestFlow, session.score)
           const nextSessions = sessions + 1
-          localStorage.setItem(BEST_KEY, String(nextBest))
-          localStorage.setItem(SESSIONS_KEY, String(nextSessions))
+          writeStore(BEST_KEY, String(nextBest))
+          writeStore(SESSIONS_KEY, String(nextSessions))
           setBestFlow(nextBest)
           setSessions(nextSessions)
           setResult(session)
@@ -104,10 +120,10 @@ export default function App() {
   return (
     <div className={`app-shell ${screen === 'home' ? 'home-shell' : ''}`}>
       {screen === 'home' ? (
-        <>
-          <video className="home-video" src="/videos/right-turquoise.mp4" muted loop playsInline autoPlay preload="metadata" />
+        <div className="home-backdrop" aria-hidden="true">
+          <img className="home-hero" src="/hero-ocean.jpg" alt="" />
           <div className="home-veil" />
-        </>
+        </div>
       ) : null}
       <header className="topbar">
         <button type="button" className="brand" onClick={() => setScreen('home')}>

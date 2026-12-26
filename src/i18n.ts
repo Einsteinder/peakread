@@ -64,6 +64,10 @@ export const copy = {
   sessions: { en: 'Sessions', zh: '完成局数' },
   debrief: { en: 'Wave read', zh: '读浪复盘' },
   skipDebrief: { en: 'Space or tap to continue', zh: '空格或点按继续' },
+  webglFail: {
+    en: 'This device could not start the 3D ocean. Try another browser, or turn off Low Power Mode and reload.',
+    zh: '这台设备没能启动三维海面。请换一个浏览器，或关闭低电量模式后重新打开。',
+  },
   waveLog: { en: 'Wave by wave', zh: '逐浪复盘' },
   outcomeRide: { en: 'Ride', zh: '抓浪' },
   outcomePass: { en: 'Smart pass', zh: '主动放浪' },

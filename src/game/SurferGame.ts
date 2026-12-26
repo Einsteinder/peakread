@@ -174,7 +174,10 @@ export class SurferGame {
       }
     }
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+    const context = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' })
+      ?? canvas.getContext('webgl', { antialias: true, powerPreference: 'high-performance' })
+    if (!context) throw new Error('WebGL unavailable')
+    this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, window.innerWidth < 760 ? 1.25 : 1.55))
     this.renderer.setClearColor(0x7eafb8, 1)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace

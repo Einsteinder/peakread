@@ -43,23 +43,32 @@ export function GameView({
   const [hud, setHud] = useState<HudState>(idleHud)
   const [toast, setToast] = useState<Toast | null>(null)
   const [stick, setStick] = useState({ x: 0, y: 0 })
+  const [glError, setGlError] = useState(false)
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const game = new SurferGame(canvas, {
-      mode,
-      hints,
-      sound,
-      labels: labelsFor(lang),
-      onHud: setHud,
-      onToast: setToast,
-      onEnd,
-    })
-    gameRef.current = game
-    game.start()
+    let game: SurferGame | null = null
+    try {
+      game = new SurferGame(canvas, {
+        mode,
+        hints,
+        sound,
+        labels: labelsFor(lang),
+        onHud: setHud,
+        onToast: setToast,
+        onEnd,
+      })
+      gameRef.current = game
+      game.start()
+      setGlError(false)
+    } catch {
+      game?.dispose()
+      gameRef.current = null
+      setGlError(true)
+    }
     return () => {
-      game.dispose()
+      game?.dispose()
       gameRef.current = null
     }
     // Restart only when the session mode changes. Live toggles are applied below.
@@ -91,6 +100,14 @@ export function GameView({
   return (
     <div className="game-shell">
       <canvas ref={canvasRef} className="game-canvas" />
+      {glError ? (
+        <div className="gl-fallback" role="alert">
+          <p>{copy.webglFail[lang]}</p>
+          <button type="button" className="primary-btn" onClick={onExit}>
+            {copy.back[lang]}
+          </button>
+        </div>
+      ) : null}
       <div className="game-hud">
         <div className="hud-top">
           <button type="button" className="hud-chip" onClick={onExit}>

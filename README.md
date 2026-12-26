@@ -1,6 +1,6 @@
 # PeakRead
 
-Real-time 3D wave-reading practice. The ocean, breaking waves, and camera are modeled on coastal surf footage; the bundled clips in `public/videos/` are visual reference and a muted Home backdrop, not the gameplay surface.
+Real-time 3D wave-reading practice. The ocean, breaking waves, and camera are modeled on coastal surf footage. Home uses a still ocean image; gameplay is the live WebGL sea.
 
 ```bash
 npm install
@@ -14,4 +14,4 @@ Mobile: drag the stick to steer, hold Paddle, then tap Pop up.
 
 Daily sessions serve five sets: right-handers, left-handers, A-frame peaks, and closeouts. The HUD hides the wave type until the set resolves.
 
-Footage reference: Pexels clips 40427791, 4328579, 8438428, 29968789, and 10540776, used under the Pexels license.
+The Home still is a frame from Pexels clip 40427791, used under the Pexels license. Wave shapes were modeled on that clip and related coastal footage.

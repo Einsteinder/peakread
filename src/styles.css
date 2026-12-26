@@ -40,28 +40,69 @@ button { font: inherit; cursor: pointer; }
 .home-shell {
   width: 100%;
   min-height: 100%;
-  padding: 16px 16px 40px;
+  position: relative;
+  z-index: 10;
+  padding:
+    calc(16px + env(safe-area-inset-top))
+    calc(16px + env(safe-area-inset-right))
+    calc(40px + env(safe-area-inset-bottom))
+    calc(16px + env(safe-area-inset-left));
 }
 
-.home-video,
-.home-veil {
+.home-backdrop {
   position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(900px 420px at 18% 0%, rgba(86, 168, 176, 0.45), transparent 55%),
+    linear-gradient(180deg, #3d7f96 0%, #1a4d5c 42%, #071418 100%);
+}
+
+.home-hero,
+.home-veil {
+  position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
 
-.home-video {
+.home-hero {
   object-fit: cover;
-  z-index: 0;
+  object-position: center 42%;
 }
 
 .home-veil {
-  z-index: 0;
   background:
     linear-gradient(180deg, rgba(7, 20, 24, 0.28), rgba(7, 20, 24, 0.62) 55%, rgba(7, 20, 24, 0.82)),
     radial-gradient(900px 420px at 20% 0%, rgba(226, 161, 90, 0.12), transparent 50%);
-  pointer-events: none;
+}
+
+.home-shell .topbar,
+.home-shell .home,
+.home-shell .results {
+  position: relative;
+  z-index: 10;
+}
+
+.gl-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-content: center;
+  gap: 14px;
+  padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
+  text-align: center;
+  background: #071418;
+  color: var(--foam);
+}
+
+.gl-fallback p {
+  margin: 0;
+  max-width: 28rem;
+  color: var(--mist);
+  line-height: 1.5;
 }
 
 .topbar, .hud-top, .hud-stats, .hud-toggles, .home-grid, .skill-grid, .stat-row, .wave-log-top {
