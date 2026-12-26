@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Lang } from '../i18n'
 import { copy, t } from '../i18n'
-import { SurferGame, type GameMode, type HudState, type Labels, type SessionResult, type Toast } from './SurferGame'
+import {
+  VideoSurferGame,
+  type CameraFx,
+  type GameMode,
+  type HudState,
+  type Labels,
+  type SessionResult,
+  type Toast,
+} from './VideoSurferGame'
 
 type GameViewProps = {
   lang: Lang
@@ -18,11 +26,13 @@ type GameViewProps = {
 const idleHud: HudState = {
   score: 0,
   stamina: 100,
+  readiness: 0,
   wave: 1,
   total: 5,
   phase: 'lineup',
   action: 'paddle',
   riding: false,
+  title: '',
 }
 
 export function GameView({
@@ -36,33 +46,34 @@ export function GameView({
   onExit,
   onEnd,
 }: GameViewProps) {
+  const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const gameRef = useRef<SurferGame | null>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const gameRef = useRef<VideoSurferGame | null>(null)
   const [hud, setHud] = useState<HudState>(idleHud)
   const [toast, setToast] = useState<Toast | null>(null)
   const [stick, setStick] = useState({ x: 0, y: 0 })
 
   useEffect(() => {
+    const video = videoRef.current
     const canvas = canvasRef.current
-    if (!canvas) return
-    const game = new SurferGame(canvas, {
+    if (!video || !canvas) return
+    const game = new VideoSurferGame(video, canvas, {
       mode,
       hints,
       sound,
-      labels: {
-        cleanRight: t(lang, copy.cleanRight),
-        cleanLeft: t(lang, copy.cleanLeft),
-        cleanAframe: t(lang, copy.cleanAframe),
-        closeoutWipe: t(lang, copy.closeoutWipe),
-        smartPass: t(lang, copy.smartPass),
-        latePopup: t(lang, copy.latePopup),
-        earlyPopup: t(lang, copy.earlyPopup),
-        missed: t(lang, copy.missed),
-        kickout: t(lang, copy.kickout),
-      },
+      lang,
+      labels: labelsFor(lang),
       onHud: setHud,
       onToast: setToast,
       onEnd,
+      onCamera: (fx: CameraFx) => {
+        const stage = stageRef.current
+        if (!stage) return
+        const jx = (Math.random() - 0.5) * fx.shake * 10
+        const jy = (Math.random() - 0.5) * fx.shake * 10
+        stage.style.transform = `translate(${jx}px, ${jy}px) scale(${fx.zoom})`
+      },
     })
     gameRef.current = game
     game.start()
@@ -83,18 +94,7 @@ export function GameView({
   }, [sound])
 
   useEffect(() => {
-    const labels: Labels = {
-      cleanRight: t(lang, copy.cleanRight),
-      cleanLeft: t(lang, copy.cleanLeft),
-      cleanAframe: t(lang, copy.cleanAframe),
-      closeoutWipe: t(lang, copy.closeoutWipe),
-      smartPass: t(lang, copy.smartPass),
-      latePopup: t(lang, copy.latePopup),
-      earlyPopup: t(lang, copy.earlyPopup),
-      missed: t(lang, copy.missed),
-      kickout: t(lang, copy.kickout),
-    }
-    gameRef.current?.setLabels(labels)
+    gameRef.current?.setLabels(labelsFor(lang), lang)
   }, [lang])
 
   useEffect(() => {
@@ -108,7 +108,10 @@ export function GameView({
 
   return (
     <div className="game-shell">
-      <canvas ref={canvasRef} className="game-canvas" />
+      <div ref={stageRef} className="ocean-stage">
+        <video ref={videoRef} className="ocean-video" muted playsInline preload="auto" />
+        <canvas ref={canvasRef} className="game-canvas" />
+      </div>
       <div className="game-hud">
         <div className="hud-top">
           <button type="button" className="hud-chip" onClick={onExit}>
@@ -121,6 +124,7 @@ export function GameView({
             <span>
               {copy.flow[lang]} {hud.score}
             </span>
+            {hud.title ? <span>{hud.title}</span> : null}
           </div>
           <div className="hud-toggles">
             <button type="button" className="hud-chip" onClick={onToggleHints}>
@@ -134,10 +138,18 @@ export function GameView({
             </button>
           </div>
         </div>
-        <div className="stamina">
-          <span>{copy.stamina[lang]}</span>
-          <div className="stamina-bar">
-            <i style={{ width: `${hud.stamina}%` }} />
+        <div className="meters">
+          <div className="stamina">
+            <span>{copy.stamina[lang]}</span>
+            <div className="stamina-bar">
+              <i style={{ width: `${hud.stamina}%` }} />
+            </div>
+          </div>
+          <div className="stamina">
+            <span>{copy.readiness[lang]}</span>
+            <div className="stamina-bar">
+              <i className="ready" style={{ width: `${hud.readiness}%` }} />
+            </div>
           </div>
         </div>
         {toast ? <div className="toast">{toast.text}</div> : null}
@@ -183,10 +195,24 @@ export function GameView({
   )
 }
 
+function labelsFor(lang: Lang): Labels {
+  return {
+    cleanRight: t(lang, copy.cleanRight),
+    cleanLeft: t(lang, copy.cleanLeft),
+    cleanAframe: t(lang, copy.cleanAframe),
+    closeoutWipe: t(lang, copy.closeoutWipe),
+    smartPass: t(lang, copy.smartPass),
+    latePopup: t(lang, copy.latePopup),
+    earlyPopup: t(lang, copy.earlyPopup),
+    missed: t(lang, copy.missed),
+    kickout: t(lang, copy.kickout),
+  }
+}
+
 function moveStick(
   event: PointerEvent<HTMLDivElement>,
   setStick: (value: { x: number; y: number }) => void,
-  game: SurferGame | null,
+  game: VideoSurferGame | null,
 ) {
   const rect = event.currentTarget.getBoundingClientRect()
   const x = Math.max(-1, Math.min(1, (event.clientX - rect.left - rect.width / 2) / (rect.width / 2)))

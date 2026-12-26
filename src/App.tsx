@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { GameView } from './game/GameView'
-import type { SessionResult } from './game/SurferGame'
+import type { SessionResult } from './game/VideoSurferGame'
 import { copy, rankTitle, type Lang } from './i18n'
 
 type Screen = 'home' | 'play' | 'results'
@@ -93,7 +93,7 @@ export default function App() {
       {screen === 'home' ? (
         <main className="home">
           <section className="hero-copy">
-            <p className="eyebrow">{lang === 'zh' ? '实时读浪' : 'Real-time wave reading'}</p>
+            <p className="eyebrow">{lang === 'zh' ? '实拍读浪' : 'Real-footage wave reading'}</p>
             <h1>{copy.tagline[lang]}</h1>
             <p>{copy.lead[lang]}</p>
           </section>

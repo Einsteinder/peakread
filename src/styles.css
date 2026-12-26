@@ -133,14 +133,39 @@ button { font: inherit; cursor: pointer; }
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #6f9eaa;
+  background: #071418;
   touch-action: none;
 }
 
+.ocean-stage {
+  position: absolute;
+  inset: -4%;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+.ocean-video,
 .game-canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
+}
+
+.ocean-video {
+  object-fit: cover;
+  background: #071418;
+}
+
+.game-canvas {
+  touch-action: none;
+}
+
+.meters { display: grid; gap: 6px; margin-top: 10px; }
+
+.stamina-bar i.ready {
+  background: linear-gradient(90deg, #7eb8b0, #d7f3ee);
 }
 
 .game-hud {
@@ -166,7 +191,6 @@ button { font: inherit; cursor: pointer; }
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 10px;
   width: min(280px, 70vw);
 }
 
@@ -210,7 +234,14 @@ button { font: inherit; cursor: pointer; }
   width: min(460px, calc(100% - 24px));
 }
 
-.desktop-hint { display: none; }
+.desktop-hint { display: block; }
+.stick, .action-btn, .touch-hint { display: none; }
+
+@media (max-width: 860px), (pointer: coarse) {
+  .stick, .action-btn { display: block; }
+  .touch-hint { display: block; }
+  .desktop-hint { display: none; }
+}
 
 @media (max-width: 720px) {
   .control-hint { bottom: 156px; }
@@ -267,8 +298,12 @@ button { font: inherit; cursor: pointer; }
   .control-hint { bottom: 36px; }
 }
 
-@media (pointer: fine) and (hover: hover) {
+@media (min-width: 861px) and (pointer: fine) {
   .stick, .action-btn, .touch-hint { display: none; }
   .desktop-hint { display: block; }
   .end-free { bottom: 28px; }
+}
+
+@media (min-width: 861px) and (pointer: coarse) {
+  .end-free { bottom: 108px; }
 }
