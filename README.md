@@ -1,18 +1,17 @@
 # PeakRead
 
-Real-footage wave-reading practice. Bundled coastal clips play full-bleed while you paddle, pop up, and carve.
+Real-time 3D wave-reading practice. The ocean, breaking waves, and camera are modeled on coastal surf footage; the bundled clips in `public/videos/` are visual reference and a muted Home backdrop, not the gameplay surface.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Desktop: move or drag to paddle, hold Space to sprint, release in the takeoff window to pop up, then steer the open shoulder.
-Mobile: drag to steer, hold the paddle button, release to pop up.
+Desktop: WASD, arrows, or mouse to paddle and carve, hold Space to sprint, tap Space in the takeoff window to pop up, then carve the open shoulder.
+Mobile: drag the stick to steer, hold Paddle, then tap Pop up.
 
-## Add a clip
+## Wave sets
 
-1. Put an H.264 MP4 in `public/videos/`.
-2. Add a scenario in `src/game/scenarios.ts` with `peakPoint`, `peelPath`, `takeoffWindowSec`, and `waveType` measured on that file. Coordinates are normalized 0–1 from the top-left of the video frame.
+Daily sessions serve five sets: right-handers, left-handers, A-frame peaks, and closeouts. The HUD hides the wave type until the set resolves.
 
-Footage: Pexels clips 40427791, 4328579, 8438428, 29968789, and 10540776, used under the Pexels license.
+Footage reference: Pexels clips 40427791, 4328579, 8438428, 29968789, and 10540776, used under the Pexels license.

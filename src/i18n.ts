@@ -1,23 +1,32 @@
+import type { WaveKind } from './game/waves'
+import type { WaveOutcome } from './game/SurferGame'
+
 export type Lang = 'en' | 'zh'
 
 export type Localized = { en: string; zh: string }
 
 export const copy = {
-  tagline: { en: 'Read the set. Paddle with purpose. Ride the open face.', zh: '读懂浪组。有目的地划水。滑上打开的浪壁。' },
+  tagline: { en: 'Read the peak. Catch with purpose. Trim the open shoulder.', zh: '读懂浪峰。有目的地抓浪。顺浪走壁。' },
   lead: {
-    en: 'Real breaking-wave footage, with live paddle, pop-up, and carve controls.',
-    zh: '真实碎浪画面，配合实时划水、起乘和转弯。',
+    en: 'A real-time 3D ocean modeled on coastal surf footage. Paddle, pop up, and carve a living wave face.',
+    zh: '按真实海岸浪片建模的实时三维海面。划水、起乘，在活的浪壁上转弯。',
   },
   daily: { en: 'Daily session', zh: '每日一局' },
-  dailyBody: { en: 'Five real sets. Read the peak as it forms, then drop in or let a closeout pass.', zh: '五组实拍浪。看浪峰怎么起来，再决定起乘，或放过封口浪。' },
+  dailyBody: {
+    en: 'Five incoming sets. Read the peak as it jacks, then drop in or let a closeout pass.',
+    zh: '五组来浪。看浪峰怎么立起来，再决定抓浪，或主动放掉关门浪。',
+  },
   free: { en: 'Free surf', zh: '自由下水' },
-  freeBody: { en: 'Stay out through rights, lefts, and closeouts filmed on real coastlines.', zh: '连续面对实拍的右跑、左跑和封口浪。' },
-  startDaily: { en: 'Paddle out', zh: '下水' },
+  freeBody: {
+    en: 'Stay out through rights, lefts, A-frame peaks, and closeout walls.',
+    zh: '连续面对右跑浪、左跑浪、A字峰和关门浪。',
+  },
+  startDaily: { en: 'Paddle out', zh: '下水抓浪' },
   startFree: { en: 'Free surf', zh: '自由下水' },
   back: { en: 'Back', zh: '返回' },
   wave: { en: 'Set', zh: '浪组' },
   flow: { en: 'Flow', zh: '流畅' },
-  stamina: { en: 'Stamina', zh: '体力' },
+  stamina: { en: 'Stamina', zh: '体能' },
   readiness: { en: 'Ready', zh: '就位' },
   coachGlow: { en: 'Coach Sight', zh: '教练视线' },
   pureOcean: { en: 'Pure Ocean', zh: '纯净海面' },
@@ -26,31 +35,40 @@ export const copy = {
   paddle: { en: 'Paddle', zh: '划水' },
   popUp: { en: 'Pop up', zh: '起乘' },
   kickOut: { en: 'Kick out', zh: '脱离' },
-  paddleHint: { en: 'Drag to the peak. Hold Paddle, then release to pop up.', zh: '拖到浪峰。按住划水，松开起乘。' },
-  rideHint: { en: 'Drag along the open shoulder ahead of the whitewater.', zh: '沿着白水前面打开的浪肩滑动。' },
-  paddleHintDesktop: { en: 'Move or drag to the peak. Hold Space to sprint, release to pop up.', zh: '移动或拖到浪峰。按住空格冲刺，松开起乘。' },
-  rideHintDesktop: { en: 'Steer along the open shoulder. Space kicks out.', zh: '沿着打开的浪肩转向。空格脱离。' },
+  paddleHint: { en: 'Paddle to the peak. Sprint to match the wave, then pop up.', zh: '划向浪峰。冲刺跟上浪速，再起乘。' },
+  rideHint: { en: 'Carve the open shoulder ahead of the whitewater.', zh: '在白水前面打开的浪肩上顺浪走壁。' },
+  paddleHintDesktop: { en: 'WASD to paddle. Hold Space to sprint, tap Space in the pocket to pop up.', zh: 'WASD 划水。按住空格冲刺，在浪峰窗口点空格起乘。' },
+  rideHintDesktop: { en: 'A / D carve the open shoulder. Space kicks out.', zh: 'A / D 顺浪走壁。空格脱离。' },
   endSession: { en: 'End session', zh: '结束本局' },
-  cleanRight: { en: 'Clean Right Pocket!', zh: '干净的右浪兜！' },
-  cleanLeft: { en: 'Clean Left Pocket!', zh: '干净的左浪兜！' },
-  cleanAframe: { en: 'Clean A-Frame!', zh: '干净的A字浪！' },
-  closeoutWipe: { en: 'Closeout Wipeout — flat crest broke all at once', zh: '封口浪摔冲 — 平直浪墙一起拍下' },
-  smartPass: { en: 'Smart Pass on Closeout', zh: '聪明放过封口浪' },
-  latePopup: { en: 'Too late — the lip pitched you', zh: '太晚了 — 浪唇把你拍下去' },
+  cleanRight: { en: 'Clean right-hand ride', zh: '干净的右跑浪' },
+  cleanLeft: { en: 'Clean left-hand ride', zh: '干净的左跑浪' },
+  cleanAframe: { en: 'Clean A-frame ride', zh: '干净的A字峰' },
+  closeoutWipe: { en: 'Caught inside — the closeout pitched you', zh: '被拍翻 — 关门浪整排拍下' },
+  smartPass: { en: 'Smart pass — you let the closeout go', zh: '主动放浪 — 关门浪过去了' },
+  latePopup: { en: 'Too late — the lip pitched you', zh: '太晚了 — 浪唇把你拍翻' },
   earlyPopup: { en: 'Too early — the wave rolled under you', zh: '太早了 — 浪从你身下滚过' },
   missed: { en: 'Wave passed — you were off the peak', zh: '浪过去了 — 你不在浪峰上' },
   kickout: { en: 'Clean kick-out', zh: '干净脱离' },
   results: { en: 'Session card', zh: '本局成绩' },
-  rides: { en: 'Rides', zh: '冲浪次数' },
-  passes: { en: 'Smart passes', zh: '聪明放过' },
-  wipeouts: { en: 'Wipeouts', zh: '摔冲' },
+  rides: { en: 'Rides', zh: '抓浪成功' },
+  passes: { en: 'Smart passes', zh: '主动放浪' },
+  wipeouts: { en: 'Wipeouts', zh: '被拍翻' },
   copyResult: { en: 'Copy result', zh: '复制成绩' },
   copied: { en: 'Copied', zh: '已复制' },
   home: { en: 'Home', zh: '首页' },
   how: { en: 'How to read the water', zh: '怎么读水' },
-  how1: { en: 'A peak that forms off to one side leaves a long open shoulder the other way.', zh: '浪峰偏在一侧时，另一侧会留下更长的开放浪肩。' },
-  how2: { en: 'A flat crest that walls up evenly is a closeout. Let it pass.', zh: '平直、一起立起的浪墙是封口浪。让它过去。' },
-  how3: { en: 'Paddling burns stamina. Save the sprint for the wave you actually want.', zh: '划水会消耗体力。冲刺留给你真正想要的那道浪。' },
+  how1: { en: 'A peak that jacks off to one side leaves a long open shoulder the other way.', zh: '浪峰偏在一侧立起时，另一侧会留下更长的开放浪肩。' },
+  how2: { en: 'A flat crest that walls up evenly is a closeout. Hold outside and let it pass.', zh: '平直、一起立起的浪墙是关门浪。停在外面，主动放浪。' },
+  how3: { en: 'Paddling burns stamina. Save the sprint for the wave you actually want.', zh: '划水会消耗体能。冲刺留给你真正想抓的那道浪。' },
+  bestFlow: { en: 'Best Flow', zh: '最佳流畅' },
+  sessions: { en: 'Sessions', zh: '完成局数' },
+  debrief: { en: 'Wave read', zh: '读浪复盘' },
+  skipDebrief: { en: 'Space or tap to continue', zh: '空格或点按继续' },
+  waveLog: { en: 'Wave by wave', zh: '逐浪复盘' },
+  outcomeRide: { en: 'Ride', zh: '抓浪' },
+  outcomePass: { en: 'Smart pass', zh: '主动放浪' },
+  outcomeWipe: { en: 'Wipeout', zh: '被拍翻' },
+  outcomeMiss: { en: 'Missed', zh: '漏浪' },
 } as const
 
 export function t(lang: Lang, value: Localized): string {
@@ -63,4 +81,44 @@ export function rankTitle(lang: Lang, score: number): string {
   if (score >= 320) return lang === 'zh' ? '浪区常客' : 'Lineup Regular'
   if (score >= 120) return lang === 'zh' ? '白水新手' : 'Whitewater Starter'
   return lang === 'zh' ? '岸边观察' : 'Shore Watcher'
+}
+
+export function waveKindLabel(lang: Lang, kind: WaveKind): string {
+  if (kind === 'left') return lang === 'zh' ? '左跑浪' : 'Left-hander'
+  if (kind === 'right') return lang === 'zh' ? '右跑浪' : 'Right-hander'
+  if (kind === 'aframe') return lang === 'zh' ? 'A字峰' : 'A-frame peak'
+  return lang === 'zh' ? '关门浪' : 'Closeout'
+}
+
+export function waveTakeaway(lang: Lang, kind: WaveKind, outcome: WaveOutcome): string {
+  if (kind === 'closeout') {
+    if (outcome === 'pass') {
+      return lang === 'zh'
+        ? '浪墙一起立起、没有打开的浪肩，停在外面就是正确读法。'
+        : 'The crest walled up all at once with no open shoulder — holding outside was the read.'
+    }
+    return lang === 'zh'
+      ? '关门浪没有可走的浪肩。看见平直浪墙，就主动放浪。'
+      : 'A closeout has no shoulder to trim. When the wall stands even, let it pass.'
+  }
+  if (kind === 'aframe') {
+    return lang === 'zh'
+      ? 'A字峰从中间裂开，左右都有浪肩。选定一侧再顺浪走壁。'
+      : 'An A-frame splits at the peak and opens both ways. Pick a side, then trim that shoulder.'
+  }
+  if (kind === 'left') {
+    return lang === 'zh'
+      ? '浪峰偏右立起，左边留下打开的浪肩。起乘后向左顺浪走壁。'
+      : 'The peak jacked on the right and left a long open shoulder to the left.'
+  }
+  return lang === 'zh'
+    ? '浪峰偏左立起，右边留下打开的浪肩。起乘后向右顺浪走壁。'
+    : 'The peak jacked on the left and left a long open shoulder to the right.'
+}
+
+export function outcomeLabel(lang: Lang, outcome: WaveOutcome): string {
+  if (outcome === 'ride') return t(lang, copy.outcomeRide)
+  if (outcome === 'pass') return t(lang, copy.outcomePass)
+  if (outcome === 'wipeout') return t(lang, copy.outcomeWipe)
+  return t(lang, copy.outcomeMiss)
 }

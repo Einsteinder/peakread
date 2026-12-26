@@ -1,13 +1,28 @@
 import { useEffect, useState } from 'react'
 import { GameView } from './game/GameView'
-import type { SessionResult } from './game/VideoSurferGame'
-import { copy, rankTitle, type Lang } from './i18n'
+import type { SessionResult } from './game/SurferGame'
+import { copy, outcomeLabel, rankTitle, waveKindLabel, waveTakeaway, type Lang } from './i18n'
 
 type Screen = 'home' | 'play' | 'results'
 type Mode = 'daily' | 'free'
 
+const BEST_KEY = 'peakread.bestFlow'
+const SESSIONS_KEY = 'peakread.sessions'
+
 function loadLang(): Lang {
-  return localStorage.getItem('peakread.lang') === 'zh' ? 'zh' : 'en'
+  const saved = localStorage.getItem('peakread.lang')
+  if (saved === 'zh' || saved === 'en') return saved
+  return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+}
+
+function loadBest(): number {
+  const value = Number(localStorage.getItem(BEST_KEY) ?? '0')
+  return Number.isFinite(value) ? value : 0
+}
+
+function loadSessions(): number {
+  const value = Number(localStorage.getItem(SESSIONS_KEY) ?? '0')
+  return Number.isFinite(value) ? value : 0
 }
 
 export default function App() {
@@ -18,6 +33,8 @@ export default function App() {
   const [sound, setSound] = useState(() => localStorage.getItem('peakread.sound') !== 'off')
   const [result, setResult] = useState<SessionResult | null>(null)
   const [copied, setCopied] = useState(false)
+  const [bestFlow, setBestFlow] = useState(loadBest)
+  const [sessions, setSessions] = useState(loadSessions)
 
   useEffect(() => {
     localStorage.setItem('peakread.lang', lang)
@@ -40,7 +57,7 @@ export default function App() {
 
   const share = result
     ? lang === 'zh'
-      ? `PeakRead\n流畅 ${result.score}\n冲浪 ${result.rides} · 放过 ${result.smartPasses} · 摔冲 ${result.wipeouts}\n${rankTitle(lang, result.score)}`
+      ? `PeakRead\n流畅 ${result.score}\n抓浪 ${result.rides} · 放浪 ${result.smartPasses} · 拍翻 ${result.wipeouts}\n${rankTitle(lang, result.score)}`
       : `PeakRead\nFlow ${result.score}\nRides ${result.rides} · Passes ${result.smartPasses} · Wipeouts ${result.wipeouts}\n${rankTitle(lang, result.score)}`
     : ''
 
@@ -71,6 +88,12 @@ export default function App() {
         onToggleSound={() => setSound((current) => !current)}
         onExit={() => setScreen('home')}
         onEnd={(session) => {
+          const nextBest = Math.max(bestFlow, session.score)
+          const nextSessions = sessions + 1
+          localStorage.setItem(BEST_KEY, String(nextBest))
+          localStorage.setItem(SESSIONS_KEY, String(nextSessions))
+          setBestFlow(nextBest)
+          setSessions(nextSessions)
           setResult(session)
           setScreen('results')
         }}
@@ -79,7 +102,13 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${screen === 'home' ? 'home-shell' : ''}`}>
+      {screen === 'home' ? (
+        <>
+          <video className="home-video" src="/videos/right-turquoise.mp4" muted loop playsInline autoPlay preload="metadata" />
+          <div className="home-veil" />
+        </>
+      ) : null}
       <header className="topbar">
         <button type="button" className="brand" onClick={() => setScreen('home')}>
           <span className="brand-mark" aria-hidden="true" />
@@ -92,20 +121,28 @@ export default function App() {
 
       {screen === 'home' ? (
         <main className="home">
-          <section className="hero-copy">
-            <p className="eyebrow">{lang === 'zh' ? '实拍读浪' : 'Real-footage wave reading'}</p>
+          <section className="hero-copy glass">
+            <p className="eyebrow">{lang === 'zh' ? '三维读浪' : 'Real-time 3D wave reading'}</p>
             <h1>{copy.tagline[lang]}</h1>
             <p>{copy.lead[lang]}</p>
+            <div className="stat-row">
+              <span>
+                {copy.bestFlow[lang]} {bestFlow}
+              </span>
+              <span>
+                {copy.sessions[lang]} {sessions}
+              </span>
+            </div>
           </section>
           <section className="home-grid">
-            <article className="mode-card">
+            <article className="mode-card glass">
               <h2>{copy.daily[lang]}</h2>
               <p>{copy.dailyBody[lang]}</p>
               <button type="button" className="primary-btn" onClick={() => start('daily')}>
                 {copy.startDaily[lang]}
               </button>
             </article>
-            <article className="mode-card">
+            <article className="mode-card glass">
               <h2>{copy.free[lang]}</h2>
               <p>{copy.freeBody[lang]}</p>
               <button type="button" className="sand-btn" onClick={() => start('free')}>
@@ -113,7 +150,7 @@ export default function App() {
               </button>
             </article>
           </section>
-          <section className="how-card">
+          <section className="how-card glass">
             <h2>{copy.how[lang]}</h2>
             <ol>
               <li>{copy.how1[lang]}</li>
@@ -131,6 +168,9 @@ export default function App() {
           <div className="result-hero">
             <p className="score-big">{result.score}</p>
             <p>{copy.flow[lang]}</p>
+            <p className="best-line">
+              {copy.bestFlow[lang]} {bestFlow}
+            </p>
           </div>
           <div className="skill-grid">
             <div className="skill">
@@ -146,6 +186,25 @@ export default function App() {
               <strong>{result.wipeouts}</strong>
             </div>
           </div>
+          <section className="wave-log">
+            <h2>{copy.waveLog[lang]}</h2>
+            <ol>
+              {result.logs.map((log, index) => (
+                <li key={`${log.kind}-${index}`} className="wave-log-card">
+                  <div className="wave-log-top">
+                    <strong>
+                      {copy.wave[lang]} {index + 1} · {waveKindLabel(lang, log.kind)}
+                    </strong>
+                    <span className={`badge badge-${log.outcome}`}>{outcomeLabel(lang, log.outcome)}</span>
+                  </div>
+                  <p>
+                    {copy.flow[lang]} +{log.flow}
+                  </p>
+                  <p>{waveTakeaway(lang, log.kind, log.outcome)}</p>
+                </li>
+              ))}
+            </ol>
+          </section>
           <button type="button" className="primary-btn" onClick={() => void copyShare()}>
             {copied ? copy.copied[lang] : copy.copyResult[lang]}
           </button>

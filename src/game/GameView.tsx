@@ -1,15 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Lang } from '../i18n'
-import { copy, t } from '../i18n'
-import {
-  VideoSurferGame,
-  type CameraFx,
-  type GameMode,
-  type HudState,
-  type Labels,
-  type SessionResult,
-  type Toast,
-} from './VideoSurferGame'
+import { copy, outcomeLabel, t, waveKindLabel, waveTakeaway } from '../i18n'
+import { SurferGame, type GameMode, type HudState, type Labels, type SessionResult, type Toast } from './SurferGame'
 
 type GameViewProps = {
   lang: Lang
@@ -32,7 +24,7 @@ const idleHud: HudState = {
   phase: 'lineup',
   action: 'paddle',
   riding: false,
-  title: '',
+  debrief: null,
 }
 
 export function GameView({
@@ -46,34 +38,23 @@ export function GameView({
   onExit,
   onEnd,
 }: GameViewProps) {
-  const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const stageRef = useRef<HTMLDivElement>(null)
-  const gameRef = useRef<VideoSurferGame | null>(null)
+  const gameRef = useRef<SurferGame | null>(null)
   const [hud, setHud] = useState<HudState>(idleHud)
   const [toast, setToast] = useState<Toast | null>(null)
   const [stick, setStick] = useState({ x: 0, y: 0 })
 
   useEffect(() => {
-    const video = videoRef.current
     const canvas = canvasRef.current
-    if (!video || !canvas) return
-    const game = new VideoSurferGame(video, canvas, {
+    if (!canvas) return
+    const game = new SurferGame(canvas, {
       mode,
       hints,
       sound,
-      lang,
       labels: labelsFor(lang),
       onHud: setHud,
       onToast: setToast,
       onEnd,
-      onCamera: (fx: CameraFx) => {
-        const stage = stageRef.current
-        if (!stage) return
-        const jx = (Math.random() - 0.5) * fx.shake * 10
-        const jy = (Math.random() - 0.5) * fx.shake * 10
-        stage.style.transform = `translate(${jx}px, ${jy}px) scale(${fx.zoom})`
-      },
     })
     gameRef.current = game
     game.start()
@@ -94,24 +75,22 @@ export function GameView({
   }, [sound])
 
   useEffect(() => {
-    gameRef.current?.setLabels(labelsFor(lang), lang)
+    gameRef.current?.setLabels(labelsFor(lang))
   }, [lang])
 
   useEffect(() => {
     if (!toast) return
-    const timer = window.setTimeout(() => setToast(null), 2400)
+    const timer = window.setTimeout(() => setToast(null), 2200)
     return () => window.clearTimeout(timer)
   }, [toast])
 
   const actionLabel =
     hud.action === 'popup' ? copy.popUp[lang] : hud.action === 'kickout' ? copy.kickOut[lang] : copy.paddle[lang]
+  const debrief = hud.debrief
 
   return (
     <div className="game-shell">
-      <div ref={stageRef} className="ocean-stage">
-        <video ref={videoRef} className="ocean-video" muted playsInline preload="auto" />
-        <canvas ref={canvasRef} className="game-canvas" />
-      </div>
+      <canvas ref={canvasRef} className="game-canvas" />
       <div className="game-hud">
         <div className="hud-top">
           <button type="button" className="hud-chip" onClick={onExit}>
@@ -124,7 +103,6 @@ export function GameView({
             <span>
               {copy.flow[lang]} {hud.score}
             </span>
-            {hud.title ? <span>{hud.title}</span> : null}
           </div>
           <div className="hud-toggles">
             <button type="button" className="hud-chip" onClick={onToggleHints}>
@@ -152,9 +130,28 @@ export function GameView({
             </div>
           </div>
         </div>
-        {toast ? <div className="toast">{toast.text}</div> : null}
-        <p className="control-hint desktop-hint">{hud.riding ? copy.rideHintDesktop[lang] : copy.paddleHintDesktop[lang]}</p>
-        <p className="control-hint touch-hint">{hud.riding ? copy.rideHint[lang] : copy.paddleHint[lang]}</p>
+        {toast && !debrief ? <div className="toast">{toast.text}</div> : null}
+        {debrief ? (
+          <button
+            type="button"
+            className="debrief-card"
+            onClick={() => gameRef.current?.skipDebrief()}
+          >
+            <p className="eyebrow">{copy.debrief[lang]}</p>
+            <strong>
+              {waveKindLabel(lang, debrief.kind)} · {outcomeLabel(lang, debrief.outcome)}
+            </strong>
+            <p>{waveTakeaway(lang, debrief.kind, debrief.outcome)}</p>
+            <span>
+              {copy.flow[lang]} +{debrief.flow} · {copy.skipDebrief[lang]}
+            </span>
+          </button>
+        ) : (
+          <>
+            <p className="control-hint desktop-hint">{hud.riding ? copy.rideHintDesktop[lang] : copy.paddleHintDesktop[lang]}</p>
+            <p className="control-hint touch-hint">{hud.riding ? copy.rideHint[lang] : copy.paddleHint[lang]}</p>
+          </>
+        )}
         {mode === 'free' ? (
           <button type="button" className="end-free" onClick={() => gameRef.current?.endFree()}>
             {copy.endSession[lang]}
@@ -212,7 +209,7 @@ function labelsFor(lang: Lang): Labels {
 function moveStick(
   event: PointerEvent<HTMLDivElement>,
   setStick: (value: { x: number; y: number }) => void,
-  game: VideoSurferGame | null,
+  game: SurferGame | null,
 ) {
   const rect = event.currentTarget.getBoundingClientRect()
   const x = Math.max(-1, Math.min(1, (event.clientX - rect.left - rect.width / 2) / (rect.width / 2)))

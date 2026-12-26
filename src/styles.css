@@ -33,9 +33,38 @@ button { font: inherit; cursor: pointer; }
   width: min(980px, 100%);
   margin: 0 auto;
   padding: 16px 16px 32px;
+  position: relative;
+  z-index: 1;
 }
 
-.topbar, .hud-top, .hud-stats, .hud-toggles, .home-grid, .skill-grid {
+.home-shell {
+  width: 100%;
+  min-height: 100%;
+  padding: 16px 16px 40px;
+}
+
+.home-video,
+.home-veil {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.home-video {
+  object-fit: cover;
+  z-index: 0;
+}
+
+.home-veil {
+  z-index: 0;
+  background:
+    linear-gradient(180deg, rgba(7, 20, 24, 0.28), rgba(7, 20, 24, 0.62) 55%, rgba(7, 20, 24, 0.82)),
+    radial-gradient(900px 420px at 20% 0%, rgba(226, 161, 90, 0.12), transparent 50%);
+  pointer-events: none;
+}
+
+.topbar, .hud-top, .hud-stats, .hud-toggles, .home-grid, .skill-grid, .stat-row, .wave-log-top {
   display: flex;
   gap: 10px;
 }
@@ -78,16 +107,19 @@ button { font: inherit; cursor: pointer; }
   gap: 12px;
 }
 
-.home { margin-top: 18px; }
+.home {
+  margin: 18px auto 0;
+  width: min(980px, 100%);
+}
 
-.hero-copy h1, .mode-card h2, .how-card h2, .results h1 {
+.hero-copy h1, .mode-card h2, .how-card h2, .results h1, .wave-log h2 {
   font-family: Fraunces, "Songti SC", serif;
   margin: 0;
 }
 
 .hero-copy h1 { font-size: clamp(2rem, 6vw, 3.4rem); line-height: 1.05; }
 
-.hero-copy p, .mode-card p, .how-card li { color: var(--mist); line-height: 1.5; }
+.hero-copy p, .mode-card p, .how-card li, .wave-log-card p { color: var(--mist); line-height: 1.5; }
 
 .eyebrow {
   margin: 0;
@@ -98,11 +130,22 @@ button { font: inherit; cursor: pointer; }
 }
 
 .home-grid { display: grid; }
-.mode-card, .how-card, .result-hero, .skill {
+.mode-card, .how-card, .result-hero, .skill, .wave-log-card, .glass {
   padding: 18px;
   border-radius: 22px;
   border: 1px solid var(--line);
   background: rgba(16, 44, 51, 0.78);
+}
+
+.glass {
+  background: rgba(8, 28, 34, 0.52);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.stat-row span, .best-line {
+  color: var(--sand);
+  font-size: 0.92rem;
 }
 
 .primary-btn, .sand-btn, .action-btn {
@@ -128,6 +171,20 @@ button { font: inherit; cursor: pointer; }
 .skill strong { display: block; margin-top: 6px; font-size: 1.4rem; }
 .skill-grid { display: grid; }
 
+.wave-log { display: grid; gap: 10px; }
+.wave-log ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.wave-log-card { display: grid; gap: 6px; }
+.wave-log-top { justify-content: space-between; align-items: center; }
+.badge {
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  background: rgba(243, 246, 242, 0.1);
+}
+.badge-ride { color: #d7f3ee; }
+.badge-pass { color: #e2a15a; }
+.badge-wipeout, .badge-miss { color: #f0b4a4; }
+
 .game-shell {
   position: relative;
   width: 100%;
@@ -137,28 +194,12 @@ button { font: inherit; cursor: pointer; }
   touch-action: none;
 }
 
-.ocean-stage {
-  position: absolute;
-  inset: -4%;
-  transform-origin: 50% 50%;
-  will-change: transform;
-}
-
-.ocean-video,
 .game-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   display: block;
-}
-
-.ocean-video {
-  object-fit: cover;
-  background: #071418;
-}
-
-.game-canvas {
   touch-action: none;
 }
 
@@ -175,7 +216,7 @@ button { font: inherit; cursor: pointer; }
   padding: calc(10px + env(safe-area-inset-top)) 12px 12px;
 }
 
-.game-hud button, .stick, .action-btn, .end-free { pointer-events: auto; }
+.game-hud button, .stick, .action-btn, .end-free, .debrief-card { pointer-events: auto; }
 
 .hud-top { align-items: flex-start; }
 .hud-stats, .hud-toggles { flex-wrap: wrap; }
@@ -208,18 +249,28 @@ button { font: inherit; cursor: pointer; }
   background: linear-gradient(90deg, #d8c4a2, #e2a15a);
 }
 
-.toast {
+.toast, .debrief-card {
   position: absolute;
   left: 50%;
   top: 22%;
   transform: translateX(-50%);
-  max-width: min(420px, calc(100% - 32px));
-  padding: 10px 14px;
+  max-width: min(460px, calc(100% - 32px));
+  padding: 12px 16px;
   border-radius: 16px;
-  background: rgba(7, 20, 24, 0.78);
+  background: rgba(7, 20, 24, 0.82);
   border: 1px solid var(--line);
   text-align: center;
 }
+
+.debrief-card {
+  display: grid;
+  gap: 8px;
+  color: var(--foam);
+  width: min(460px, calc(100% - 32px));
+}
+
+.debrief-card strong { font-family: Fraunces, "Songti SC", serif; font-size: 1.2rem; }
+.debrief-card p, .debrief-card span { margin: 0; color: var(--mist); }
 
 .control-hint {
   position: absolute;
