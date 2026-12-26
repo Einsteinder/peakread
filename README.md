@@ -7,8 +7,8 @@ npm install
 npm run dev
 ```
 
-Desktop: WASD, arrows, or mouse to paddle and carve, hold Space to sprint, tap Space in the takeoff window to pop up, then carve the open shoulder.
-Mobile: drag the stick to steer, hold Paddle, then tap Pop up.
+Desktop: WASD or arrows to move. Hold Shift or J to sprint-paddle. Space or K pops up. E or C duck-dives. While riding, A/D carve, W/S trim or stall, Shift/J pumps, and Q/X kicks out.
+Mobile: left stick steers. Right-side buttons are split: hold 划水 / Paddle, tap 起乘 / Pop up, tap 潜越 / Duck dive. While riding, tap 抽板 / Pump and 收浪 / Kick out.
 
 ## Wave sets
 

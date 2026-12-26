@@ -37,6 +37,17 @@ export class OceanAudio {
     this.thump(92, 0.07, 0.05)
   }
 
+  dive() {
+    this.noiseBurst(0.42, 0.11, 280)
+    this.sweep(140, 42, 0.38, 0.08)
+    this.thump(64, 0.16, 0.06)
+  }
+
+  pump() {
+    this.noiseBurst(0.08, 0.055, 1100)
+    this.thump(118, 0.06, 0.04)
+  }
+
   whoosh() {
     this.sweep(280, 80, 0.32, 0.11)
     this.noiseBurst(0.22, 0.08, 1200)

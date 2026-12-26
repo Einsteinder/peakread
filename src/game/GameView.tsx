@@ -24,6 +24,9 @@ const idleHud: HudState = {
   phase: 'lineup',
   action: 'paddle',
   riding: false,
+  takeoffReady: false,
+  diving: false,
+  sprinting: false,
   debrief: null,
 }
 
@@ -44,6 +47,7 @@ export function GameView({
   const [toast, setToast] = useState<Toast | null>(null)
   const [stick, setStick] = useState({ x: 0, y: 0 })
   const [glError, setGlError] = useState(false)
+  const [held, setHeld] = useState<'paddle' | null>(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -61,7 +65,6 @@ export function GameView({
       })
       gameRef.current = game
       game.start()
-      setGlError(false)
     } catch {
       game?.dispose()
       gameRef.current = null
@@ -93,9 +96,8 @@ export function GameView({
     return () => window.clearTimeout(timer)
   }, [toast])
 
-  const actionLabel =
-    hud.action === 'popup' ? copy.popUp[lang] : hud.action === 'kickout' ? copy.kickOut[lang] : copy.paddle[lang]
   const debrief = hud.debrief
+  const riding = hud.riding
 
   return (
     <div className="game-shell">
@@ -165,8 +167,8 @@ export function GameView({
           </button>
         ) : (
           <>
-            <p className="control-hint desktop-hint">{hud.riding ? copy.rideHintDesktop[lang] : copy.paddleHintDesktop[lang]}</p>
-            <p className="control-hint touch-hint">{hud.riding ? copy.rideHint[lang] : copy.paddleHint[lang]}</p>
+            <p className="control-hint desktop-hint">{riding ? copy.rideHintDesktop[lang] : copy.paddleHintDesktop[lang]}</p>
+            <p className="control-hint touch-hint">{riding ? copy.rideHint[lang] : copy.paddleHint[lang]}</p>
           </>
         )}
         {mode === 'free' ? (
@@ -190,21 +192,88 @@ export function GameView({
           setStick({ x: 0, y: 0 })
           gameRef.current?.setStick(0, 0)
         }}
-      >
-        <i style={{ transform: `translate(${stick.x * 28}px, ${stick.y * 28}px)` }} />
-      </div>
-      <button
-        type="button"
-        className="action-btn"
-        onPointerDown={(event) => {
-          event.preventDefault()
-          gameRef.current?.setAction(true)
+        onPointerCancel={() => {
+          setStick({ x: 0, y: 0 })
+          gameRef.current?.setStick(0, 0)
         }}
-        onPointerUp={() => gameRef.current?.setAction(false)}
-        onPointerLeave={() => gameRef.current?.setAction(false)}
       >
-        {actionLabel}
-      </button>
+        <i style={{ transform: `translate(${stick.x * 28}px, ${-stick.y * 28}px)` }} />
+      </div>
+
+      <div className={`action-cluster ${riding ? 'is-riding' : 'is-lineup'}`}>
+        {riding ? (
+          <>
+            <button
+              type="button"
+              className="action-btn pump-btn"
+              onPointerDown={(event) => {
+                event.preventDefault()
+                gameRef.current?.pressPump()
+              }}
+            >
+              <strong>{copy.pump[lang]}</strong>
+              <span>Shift / J</span>
+            </button>
+            <button
+              type="button"
+              className="action-btn kick-btn"
+              onPointerDown={(event) => {
+                event.preventDefault()
+                gameRef.current?.pressKick()
+              }}
+            >
+              <strong>{copy.kickOut[lang]}</strong>
+              <span>Q / X</span>
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={`action-btn duck-btn ${hud.diving ? 'is-active' : ''}`}
+              onPointerDown={(event) => {
+                event.preventDefault()
+                gameRef.current?.pressDuck()
+              }}
+            >
+              <strong>{copy.duckDive[lang]}</strong>
+              <span>E / C</span>
+            </button>
+            <button
+              type="button"
+              className={`action-btn paddle-btn ${held === 'paddle' || hud.sprinting ? 'is-active' : ''}`}
+              onPointerDown={(event) => {
+                event.preventDefault()
+                event.currentTarget.setPointerCapture(event.pointerId)
+                setHeld('paddle')
+                gameRef.current?.setPaddle(true)
+              }}
+              onPointerUp={() => {
+                setHeld(null)
+                gameRef.current?.setPaddle(false)
+              }}
+              onPointerCancel={() => {
+                setHeld(null)
+                gameRef.current?.setPaddle(false)
+              }}
+            >
+              <strong>{copy.paddle[lang]}</strong>
+              <span>Shift / J</span>
+            </button>
+            <button
+              type="button"
+              className={`action-btn popup-btn ${hud.takeoffReady ? 'is-ready' : ''}`}
+              onPointerDown={(event) => {
+                event.preventDefault()
+                gameRef.current?.pressPopup()
+              }}
+            >
+              <strong>{copy.popUp[lang]}</strong>
+              <span>Space / K</span>
+            </button>
+          </>
+        )}
+      </div>
     </div>
   )
 }
@@ -218,6 +287,8 @@ function labelsFor(lang: Lang): Labels {
     smartPass: t(lang, copy.smartPass),
     latePopup: t(lang, copy.latePopup),
     earlyPopup: t(lang, copy.earlyPopup),
+    tooEarlyPocket: t(lang, copy.tooEarlyPocket),
+    cleanDrop: t(lang, copy.cleanDrop),
     missed: t(lang, copy.missed),
     kickout: t(lang, copy.kickout),
   }
@@ -230,7 +301,7 @@ function moveStick(
 ) {
   const rect = event.currentTarget.getBoundingClientRect()
   const x = Math.max(-1, Math.min(1, (event.clientX - rect.left - rect.width / 2) / (rect.width / 2)))
-  const y = Math.max(-1, Math.min(1, (event.clientY - rect.top - rect.height / 2) / (rect.height / 2)))
+  const y = Math.max(-1, Math.min(1, (rect.top + rect.height / 2 - event.clientY) / (rect.height / 2)))
   setStick({ x, y })
   game?.setStick(x, y)
 }
