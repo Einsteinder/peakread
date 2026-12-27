@@ -6,6 +6,7 @@ import {
   BREAK_Z,
   KIND_INDEX,
   LINEUP_Z,
+  SPAWN_Z,
   baseAmp,
   brokenAlong,
   dailyKinds,
@@ -90,6 +91,13 @@ const MAX_WAVES = 4
 const SUN_DIR = new THREE.Vector3(-0.28, 0.42, 0.76).normalize()
 const LIP_X = 72
 const LIP_Y = 12
+const PADDLE_X = 44
+const PADDLE_Z_MIN = 5
+const PADDLE_Z_MAX = 56
+const RIDE_X = 48
+const RIDE_Z_MIN = 3
+const RIDE_Z_MAX = 54
+const WAVE_LEAD = 40
 
 export class SurferGame {
   private renderer: THREE.WebGLRenderer
@@ -169,6 +177,7 @@ export class SurferGame {
   private lastPumpAt = -99
   private kickTimer = 0
   private sprinting = false
+  private placed = false
 
   constructor(canvas: HTMLCanvasElement, options: Options) {
     this.canvas = canvas
@@ -718,13 +727,17 @@ export class SurferGame {
     const kind = this.queue[index % this.queue.length]
     const wave = makeWave(kind, peakFor(kind, index))
     wave.amp = baseAmp(kind) * 0.7
+    wave.crestZ = Math.max(SPAWN_Z, this.z + WAVE_LEAD)
     this.waves.push(wave)
     this.spawnCooldown = 99
-    this.x = wave.peakX * 0.42
-    this.z = LINEUP_Z
-    this.vx = 0
-    this.vz = 0
-    this.heading = 0
+    if (!this.placed) {
+      this.x = wave.peakX * 0.42
+      this.z = LINEUP_Z
+      this.vx = 0
+      this.vz = 0
+      this.heading = 0
+      this.placed = true
+    }
     this.readiness = 0
     this.waveScoreMark = this.score
     this.lastResolved = null
@@ -784,11 +797,16 @@ export class SurferGame {
     this.sprinting = this.paddleHeld && this.stamina > 1 && !diving
     if (this.sprinting && Math.hypot(input.x, input.y) < 0.18) input.y = 1
     const move = this.screenMove(input.x, input.y)
-    const speed = diving ? 2.4 : this.sprinting ? 7.8 : 4.2
-    this.vx += (move.x * speed - this.vx) * Math.min(1, dt * 6)
-    this.vz += (move.z * speed - this.vz) * Math.min(1, dt * 6)
-    this.x = clamp(this.x + this.vx * dt, -28, 28)
-    this.z = clamp(this.z + this.vz * dt, 8, 36)
+    const speed = diving ? 3.4 : this.sprinting ? 10.6 : 6.6
+    const accel = Math.min(1, dt * 8.5)
+    this.vx += (move.x * speed - this.vx) * accel
+    this.vz += (move.z * speed - this.vz) * accel
+    const guidedX = guideBound(this.x, this.vx, -PADDLE_X, PADDLE_X, dt)
+    const guidedZ = guideBound(this.z, this.vz, PADDLE_Z_MIN, PADDLE_Z_MAX, dt)
+    this.x = guidedX.pos
+    this.vx = guidedX.vel
+    this.z = guidedZ.pos
+    this.vz = guidedZ.vel
     if (Math.hypot(this.vx, this.vz) > 0.4) this.heading = Math.atan2(this.vx, this.vz)
 
     if (diving) {
@@ -825,8 +843,8 @@ export class SurferGame {
     this.diveTimer = 1.05
     this.diveCooldown = 1.2
     this.stamina = Math.max(0, this.stamina - 11)
-    this.vz *= 0.55
-    this.vx *= 0.7
+    this.vz *= 0.82
+    this.vx *= 0.86
     this.audio.dive()
     this.burstBubbles()
   }
@@ -942,8 +960,8 @@ export class SurferGame {
         return
       }
     }
-    this.x = clamp(this.x + this.vx * dt, -30, 30)
-    this.z = clamp(this.z + this.vz * dt, 4, 34)
+    this.x = clamp(this.x + this.vx * dt, -RIDE_X, RIDE_X)
+    this.z = clamp(this.z + this.vz * dt, RIDE_Z_MIN, RIDE_Z_MAX)
     if (this.kickTimer <= 0) this.heading = Math.atan2(this.vx + this.rideDir * 2.2, this.vz - 1.4)
 
     const foam = oceanFoam(this.x, this.z, this.waves)
@@ -1010,10 +1028,12 @@ export class SurferGame {
     this.x += Math.sin(this.time * 14) * dt * 1.5
     if (this.wipeTimer <= 0) {
       this.state = 'paddle'
-      this.z = LINEUP_Z
+      const guidedX = guideBound(this.x, 0, -PADDLE_X, PADDLE_X, 1)
+      const guidedZ = guideBound(this.z, 0, PADDLE_Z_MIN, PADDLE_Z_MAX, 1)
+      this.x = guidedX.pos
+      this.z = guidedZ.pos
       this.vz = 0
       this.vx = 0
-      this.heading = 0
       this.beginDebrief('wipeout')
     }
   }
@@ -1134,11 +1154,17 @@ export class SurferGame {
         : narrow
           ? this.z + 5.5
           : waveZ * 0.34 + this.z * 0.66
-    const lookX = riding ? this.x + Math.sin(this.heading) * 3.2 : diving ? this.x : focusX
-    const side = riding ? (this.rideDir > 0 ? -4.4 : 4.4) : diving ? 4.8 : 1.6
+    const lookX = riding
+      ? this.x + Math.sin(this.heading) * 3.2
+      : diving
+        ? this.x
+        : narrow
+          ? this.x
+          : this.x * 0.72 + focusX * 0.28
+    const side = riding ? (this.rideDir > 0 ? -4.4 : 4.4) : diving ? 4.8 : narrow ? 0 : 0.8
     const lineupZ = Math.max(this.z - 15.5, Math.min(this.z - 12.2, waveZ - 22))
     const target = new THREE.Vector3(
-      riding ? this.x - Math.sin(this.heading) * 4.6 + side : this.x * 0.55 + side,
+      riding ? this.x - Math.sin(this.heading) * 4.6 + side : this.x + side,
       riding
         ? oceanHeight(this.x, this.z, this.time, this.waves) + 0.95
         : diving
@@ -1420,4 +1446,21 @@ export class SurferGame {
 
 function clamp(n: number, a: number, b: number) {
   return Math.max(a, Math.min(b, n))
+}
+
+function guideBound(pos: number, vel: number, min: number, max: number, dt: number) {
+  let next = pos + vel * dt
+  let nextVel = vel
+  const margin = 2.4
+  if (next < min + margin) nextVel += (min + margin - next) * 3.2 * dt
+  if (next > max - margin) nextVel -= (next - (max - margin)) * 3.2 * dt
+  next = pos + nextVel * dt
+  if (next < min) {
+    next = min
+    nextVel = Math.max(0, nextVel)
+  } else if (next > max) {
+    next = max
+    nextVel = Math.min(0, nextVel)
+  }
+  return { pos: next, vel: nextVel }
 }
