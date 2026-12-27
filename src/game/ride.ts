@@ -33,6 +33,7 @@ export function stepRide(
   crestZ: number,
   dt: number,
   waveVz = -6.35,
+  pocketX = body.x,
 ): RideBody {
   const move = screenMove(input.strafe, input.thrust, cameraForward.x, cameraForward.z)
   const steep = Math.hypot(slope.x, slope.z)
@@ -47,9 +48,10 @@ export function stepRide(
   vz += -slope.z * (5.4 + steep * 10.2) * dt * slopeScale
   if (!stalling && Math.abs(input.thrust) < 0.15) {
     // A free ride stays with the crest and the pocket. W trims ahead, S checks back.
-    const pocketZ = crestZ - 1.35
+    const pocketZ = crestZ - 1.05
     const targetVz = waveVz + Math.max(-1.1, Math.min(1.1, pocketZ - z)) * 2.6
-    vz += (targetVz - vz) * Math.min(1, dt * 5.2)
+    vz += (targetVz - vz) * Math.min(1, dt * 6.4)
+    if (z > crestZ - 0.42) vz -= 4.8 * dt
   }
 
   const drive = Math.hypot(move.x, move.z)
@@ -68,13 +70,16 @@ export function stepRide(
     const stall = -input.thrust
     // Hold the pocket on the moving crest. A takeoff starts just behind the peak, so S
     // has to pull the board onto the face and then match wave speed instead of sliding off.
-    const pocketZ = crestZ - 1.35
-    const err = Math.max(-1.4, Math.min(1.4, pocketZ - z))
-    const targetVz = waveVz + err * 3.4
-    vz += (targetVz - vz) * Math.min(1, dt * 16 * stall)
-    if (z > crestZ - 0.15) vz -= 6.5 * stall * dt
-    vz = Math.max(waveVz - 3.2, Math.min(waveVz + 2.4, vz))
-    vx *= Math.max(0, 1 - dt * 4.6 * stall)
+    // Stall high on the steep face, just under the lip, instead of the lower shoulder.
+    const pocketZ = crestZ - 0.62
+    const err = Math.max(-1.6, Math.min(1.6, pocketZ - z))
+    const targetVz = waveVz + err * 4.2
+    vz += (targetVz - vz) * Math.min(1, dt * 18 * stall)
+    if (z > crestZ - 0.18) vz -= 7.2 * stall * dt
+    if (z < crestZ - 1.02) vz += 6.4 * stall * dt
+    vz = Math.max(waveVz - 2.4, Math.min(waveVz + 2.8, vz))
+    vx += (pocketX - x) * Math.min(1, dt * 3.4) * stall
+    vx *= Math.max(0, 1 - dt * 3.2 * stall)
   }
 
   if (Math.abs(input.strafe) > 0.12) {

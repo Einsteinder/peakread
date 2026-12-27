@@ -1,3 +1,5 @@
+import { faceHeight, visualShoulder } from './breaker'
+
 export type WaveKind = 'right' | 'left' | 'aframe' | 'closeout'
 
 export type LiveWave = {
@@ -163,6 +165,19 @@ export function oceanHeight(x: number, z: number, time: number, waves: LiveWave[
   return oceanSurface(x, z, time, waves).y
 }
 
+function smoothstep(edge0: number, edge1: number, x: number) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0 || 1)))
+  return t * t * (3 - 2 * t)
+}
+
+/** Same jacked face the water shader draws. The loft is only the thrown lip. */
+export function jackedFaceHeight(x: number, z: number, wave: LiveWave) {
+  const swell = waveHeight(x, z, wave)
+  const face = faceHeight(wave, z - wave.crestZ, visualShoulder(wave, x - wave.peakX))
+  const jackBlend = smoothstep(0.12, 0.55, wave.jack)
+  return swell + (face - swell) * jackBlend
+}
+
 /** Visible water point for a rest xz, matching the shader displacement. */
 export function oceanSurface(
   x: number,
@@ -171,15 +186,20 @@ export function oceanSurface(
   waves: LiveWave[],
 ): { x: number; y: number; z: number } {
   const chop = chopDisp(x, z, time)
-  let px = x + chop.x
-  let pz = z + chop.z
-  let y = chop.y
+  let coverMax = 0
+  for (const wave of waves) {
+    if (!wave.active || wave.jack < 0.12) continue
+    const dz = z - wave.crestZ
+    if (dz < 12 && dz > -16) coverMax = Math.max(coverMax, Math.min(1, (wave.jack - 0.12) / 0.22))
+  }
+  // Heavy chop would lift the board off the steep face.
+  const chopScale = 1 - coverMax * 0.74
+  let px = x + chop.x * chopScale
+  let pz = z + chop.z * chopScale
+  let y = chop.y * chopScale
   for (const wave of waves) {
     if (!wave.active) continue
-    y += waveHeight(px, pz, wave)
-    const shift = waveSurfaceShift(px, pz, wave)
-    y += shift.y
-    pz += shift.z
+    y += jackedFaceHeight(px, pz, wave)
   }
   return { x: px, y, z: pz }
 }

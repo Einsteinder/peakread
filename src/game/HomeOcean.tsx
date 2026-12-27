@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react'
 import {
   BackSide,
   DirectionalLight,
-  FogExp2,
+  Fog,
   HemisphereLight,
+  Matrix4,
   Mesh,
   NoToneMapping,
   PCFShadowMap,
@@ -23,7 +24,7 @@ import { createPostFx } from './postfx'
 import { skyFragment, skyVertex, waterFragment, waterVertex } from './shaders'
 import { KIND_INDEX, LINEUP_Z, jackAtCrest, makeWave, stepWave, type LiveWave } from './waves'
 
-const SUN_DIR = new Vector3(0.46, 0.28, 0.84).normalize()
+const SUN_DIR = new Vector3(0.58, 0.62, -0.28).normalize()
 
 export function HomeOcean() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -45,9 +46,9 @@ export function HomeOcean() {
     renderer.shadowMap.type = PCFShadowMap
 
     const scene = new Scene()
-    scene.fog = new FogExp2(0xa8bcc2, 0.00115)
-    scene.add(new HemisphereLight(0xf4e6cc, 0x1c3330, 0.22))
-    const sun = new DirectionalLight(0xffe0b0, 3.45)
+    scene.fog = new Fog(0xb7c9ce, 150, 460)
+    scene.add(new HemisphereLight(0xf4e6cc, 0x6d5a46, 1.05))
+    const sun = new DirectionalLight(0xffe0b0, 3.6)
     sun.position.copy(SUN_DIR).multiplyScalar(78)
     sun.castShadow = true
     sun.shadow.mapSize.set(1024, 1024)
@@ -107,6 +108,14 @@ export function HomeOcean() {
           uSurfer: { value: new Vector2() },
           uHeading: { value: 0 },
           uSpeed: { value: 0 },
+          uLoft: { value: 0 },
+          uShadowMap: { value: null },
+          uShadowMatrix: { value: new Matrix4() },
+          uShadowOn: { value: 0 },
+          uShadowMapSize: { value: new Vector2(1024, 1024) },
+          uReflect: { value: null },
+          uReflectOn: { value: 0 },
+          uReflectMatrix: { value: new Matrix4() },
           uStroke: { value: 0 },
           uCoach: { value: 0 },
           uCoachX: { value: 0 },

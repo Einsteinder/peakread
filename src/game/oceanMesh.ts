@@ -14,8 +14,8 @@ export function makeOceanGeometry(segmentsX: number, segmentsZ: number) {
     const z = pos.getZ(i) + 18
     const nx = MathUtils.clamp(x / 170, -1, 1)
     const nz = MathUtils.clamp((z - 22) / 196, -1, 1)
-    const wx = Math.sign(nx) * Math.pow(Math.abs(nx), 1.34) * 170
-    const wz = 22 + Math.sign(nz) * Math.pow(Math.abs(nz), 1.32) * 196
+    const wx = Math.sign(nx) * Math.pow(Math.abs(nx), 1.12) * 170
+    const wz = 22 + Math.sign(nz) * Math.pow(Math.abs(nz), 1.12) * 196
     pos.setXYZ(i, wx, 0, wz)
   }
   pos.needsUpdate = true

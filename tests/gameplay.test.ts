@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PLAY_Z_MAX, PLAY_Z_MIN, SPAWN_Z_MAX, inPlayableZ, spawnCrestZ } from '../src/game/bounds'
+import { faceSample, loftPoint } from '../src/game/breaker'
 import { closeoutSmartPass, closeoutWipes, holdingOutside } from '../src/game/closeout'
 import { lineupForward, screenMove } from '../src/game/controls'
 import { DIVE_CLEAR, LATE_DIVE_GRACE, diveClearsWhitewater, lateDiveWindow } from '../src/game/duck'
@@ -10,6 +11,7 @@ import {
   SPAWN_Z,
   jackAtCrest,
   makeWave,
+  jackedFaceHeight,
   oceanNormal,
   oceanSurface,
   stepWave,
@@ -33,6 +35,18 @@ describe('wave physics XZ sync', () => {
     expect(Number.isFinite(shift.z)).toBe(true)
   })
 
+  it('keeps the ride surface on the same jacked face the heightfield draws', () => {
+    const wave = makeWave('right', -6.8)
+    wave.jack = 0.9
+    wave.breakT = 0.35
+    wave.crestZ = 26
+    wave.amp = 4.4
+    const surface = oceanSurface(-5.4, 24.6, 0, [wave])
+    const drawn = jackedFaceHeight(surface.x, surface.z, wave)
+    expect(Math.abs(surface.y - drawn)).toBeLessThan(0.35)
+    expect(surface.y).toBeGreaterThan(wave.amp * 0.45)
+  })
+
   it('keeps a flat ocean near the rest sample when no set is active', () => {
     const surface = oceanSurface(0, 24.8, 0, [])
     expect(Math.abs(surface.x)).toBeLessThan(0.8)
@@ -53,6 +67,48 @@ describe('closeout hold-outside', () => {
       }),
     ).toBe(false)
     expect(closeoutSmartPass({ surferZ: 32.3, crestZ: 30.4, diving: false })).toBe(true)
+  })
+
+  it('keeps a stopped surfer safe outside at z=38 while the crest is still jacking', () => {
+    expect(holdingOutside(38.4, 40.2)).toBe(true)
+    expect(
+      closeoutWipes({
+        surferZ: 38.4,
+        crestZ: 40.2,
+        jack: 0.92,
+        breakT: 0,
+        diving: false,
+      }),
+    ).toBe(false)
+    expect(
+      closeoutWipes({
+        surferZ: 37.1,
+        crestZ: 39.4,
+        jack: 0.94,
+        breakT: 0.05,
+        diving: false,
+      }),
+    ).toBe(false)
+    expect(
+      closeoutWipes({
+        surferZ: 37.4,
+        crestZ: 39.1,
+        jack: 0.93,
+        breakT: 0.22,
+        diving: false,
+      }),
+    ).toBe(false)
+    expect(holdingOutside(38.2, 41.0)).toBe(true)
+    expect(holdingOutside(36.1, 40.4)).toBe(true)
+    expect(
+      closeoutWipes({
+        surferZ: 36.1,
+        crestZ: 38.6,
+        jack: 0.95,
+        breakT: 0.34,
+        diving: false,
+      }),
+    ).toBe(false)
   })
 
   it('still wipes a surfer caught inside the pitching wall', () => {
@@ -129,12 +185,13 @@ describe('live-wave S stall', () => {
         -waveTravelSpeed(wave),
       )
     }
-    const pocket = wave.crestZ - 1.35
-    expect(Math.abs(stall.z - pocket)).toBeLessThan(1.15)
-    expect(stall.z).toBeLessThan(wave.crestZ - 0.35)
+    const pocket = wave.crestZ - 0.62
+    expect(Math.abs(stall.z - pocket)).toBeLessThan(0.55)
+    expect(stall.z).toBeLessThan(wave.crestZ - 0.28)
+    expect(stall.z).toBeGreaterThan(wave.crestZ - 1.05)
     expect(stall.vz).toBeLessThan(-3.2)
     expect(Math.abs(stall.vz + waveTravelSpeed(wave))).toBeLessThan(1.6)
-    expect(Math.abs(coast.z - pocket)).toBeLessThan(1.35)
+    expect(Math.abs(coast.z - (wave.crestZ - 1.05))).toBeLessThan(1.15)
   })
 
   it('keeps a free ride in the pocket as the live crest travels', () => {
@@ -142,14 +199,14 @@ describe('live-wave S stall', () => {
     wave.crestZ = 32
     wave.amp = 4.4
     wave.jack = jackAtCrest(wave.crestZ)
-    let body = { x: -5.2, z: wave.crestZ - 1.35, vx: 1.4, vz: -6.4, heading: Math.atan2(0.72, -1) }
+    let body = { x: -5.2, z: wave.crestZ - 1.05, vx: 1.4, vz: -6.4, heading: Math.atan2(0.72, -1) }
     const dt = 1 / 30
     for (let i = 0; i < 45; i += 1) {
       stepWave(wave, dt)
       const slope = oceanNormal(body.x, body.z, i * dt, [wave])
       body = stepRide(body, { strafe: 0, thrust: 0 }, { x: 0, z: -1 }, slope, wave.crestZ, dt, -waveTravelSpeed(wave))
     }
-    expect(Math.abs(body.z - (wave.crestZ - 1.35))).toBeLessThan(1.05)
+    expect(Math.abs(body.z - (wave.crestZ - 1.05))).toBeLessThan(1.05)
     expect(body.z).toBeLessThan(wave.crestZ - 0.3)
   })
 
@@ -165,10 +222,40 @@ describe('live-wave S stall', () => {
       const slope = oceanNormal(stall.x, stall.z, i * dt, [wave])
       stall = stepRide(stall, { strafe: 0, thrust: -1 }, { x: 0, z: -1 }, slope, wave.crestZ, dt, -waveTravelSpeed(wave))
     }
-    const pocket = wave.crestZ - 1.35
-    expect(Math.abs(stall.z - pocket)).toBeLessThan(0.85)
-    expect(stall.z).toBeLessThan(wave.crestZ - 0.35)
+    const pocket = wave.crestZ - 0.62
+    expect(Math.abs(stall.z - pocket)).toBeLessThan(0.55)
+    expect(stall.z).toBeLessThan(wave.crestZ - 0.28)
+    expect(stall.z).toBeGreaterThan(wave.crestZ - 1.05)
     expect(Math.abs(stall.vz - -waveTravelSpeed(wave))).toBeLessThan(1.8)
+    const surface = oceanSurface(stall.x, stall.z, 48 * dt, [wave])
+    expect(surface.y).toBeGreaterThan(wave.amp * 0.55)
+    expect(stall.z).toBeGreaterThan(wave.crestZ - 1.05)
+  })
+
+  it('throws a lofted lip shoreward of the crest with an underside cavity', () => {
+    const wave = makeWave('right', -6.8)
+    wave.crestZ = 28
+    wave.amp = 4.5
+    wave.jack = 0.9
+    wave.breakT = 0.45
+    const crest = loftPoint(wave, wave.peakX, 0.16)
+    let lip = crest
+    let under = crest
+    for (let i = 0; i <= 40; i += 1) {
+      const point = loftPoint(wave, wave.peakX, i / 40)
+      if (point.lip > lip.lip) lip = point
+      const cavity = loftPoint(wave, wave.peakX, i / 40, 1)
+      if (cavity.lip > 0.5 && cavity.y < under.y) under = cavity
+    }
+    const face = loftPoint(wave, wave.peakX, 0.48)
+    expect(lip.z).toBeLessThan(crest.z - 0.35)
+    expect(lip.y).toBeGreaterThan(face.y + 0.4)
+    expect(under.y).toBeLessThan(lip.y - 0.08)
+    expect(face.face).toBeGreaterThan(0.7)
+    const stall = faceSample(wave, wave.peakX, wave.crestZ - 0.62)
+    expect(stall ?? 0).toBeGreaterThan(wave.amp * 0.72)
+    const midFace = faceSample(wave, wave.peakX, wave.crestZ - 3.4)
+    expect(midFace ?? 0).toBeLessThan((stall ?? 0) - wave.amp * 0.28)
   })
 })
 
@@ -274,7 +361,7 @@ describe('symmetric rail carve', () => {
     wave.crestZ = 28.2
     wave.amp = 4.5
     wave.jack = jackAtCrest(wave.crestZ)
-    const start = { x: -5.2, z: wave.crestZ - 1.35, vx: 1.2, vz: -6.2, heading: Math.atan2(0.72, -1) }
+    const start = { x: -5.2, z: wave.crestZ - 1.05, vx: 1.2, vz: -6.2, heading: Math.atan2(0.72, -1) }
     let left = { ...start }
     let right = { ...start }
     const dt = 1 / 30
