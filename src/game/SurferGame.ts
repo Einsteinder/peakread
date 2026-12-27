@@ -203,6 +203,8 @@ export class SurferGame {
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 360)
     this.camera.position.set(1.6, 5.4, LINEUP_Z - 11.6)
     this.look.set(0, 1.7, LINEUP_Z + 16)
+    this.camera.lookAt(this.look)
+    this.camera.updateMatrixWorld()
 
     this.scene.fog = new THREE.Fog(0x86a8ae, 70, 188)
     this.scene.add(new THREE.HemisphereLight(0xf4ead8, 0x16343a, 1.12))
@@ -754,6 +756,24 @@ export class SurferGame {
     return { x: ax, y: ay }
   }
 
+  /** Screen-right and screen-forward on the water, from the active camera. */
+  private screenMove(strafe: number, thrust: number) {
+    const forward = new THREE.Vector3()
+    this.camera.getWorldDirection(forward)
+    forward.y = 0
+    if (forward.lengthSq() < 1e-5) {
+      forward.set(this.look.x - this.camera.position.x, 0, this.look.z - this.camera.position.z)
+    }
+    if (forward.lengthSq() < 1e-5) forward.set(0, 0, 1)
+    forward.normalize()
+    const rightX = -forward.z
+    const rightZ = forward.x
+    return {
+      x: rightX * strafe + forward.x * thrust,
+      z: rightZ * strafe + forward.z * thrust,
+    }
+  }
+
   private updatePaddle(dt: number) {
     this.diveCooldown = Math.max(0, this.diveCooldown - dt)
     if (this.diveTimer > 0) this.diveTimer = Math.max(0, this.diveTimer - dt)
@@ -763,9 +783,10 @@ export class SurferGame {
     const diving = this.diveTimer > 0
     this.sprinting = this.paddleHeld && this.stamina > 1 && !diving
     if (this.sprinting && Math.hypot(input.x, input.y) < 0.18) input.y = 1
+    const move = this.screenMove(input.x, input.y)
     const speed = diving ? 2.4 : this.sprinting ? 7.8 : 4.2
-    this.vx += (input.x * speed - this.vx) * Math.min(1, dt * 6)
-    this.vz += (input.y * speed - this.vz) * Math.min(1, dt * 6)
+    this.vx += (move.x * speed - this.vx) * Math.min(1, dt * 6)
+    this.vz += (move.z * speed - this.vz) * Math.min(1, dt * 6)
     this.x = clamp(this.x + this.vx * dt, -28, 28)
     this.z = clamp(this.z + this.vz * dt, 8, 36)
     if (Math.hypot(this.vx, this.vz) > 0.4) this.heading = Math.atan2(this.vx, this.vz)
@@ -893,9 +914,11 @@ export class SurferGame {
     this.popupBlend = Math.min(1, this.popupBlend + dt * 4.4)
     this.pumpBlend = Math.max(0, this.pumpBlend - dt * 3.4)
     const input = this.inputVector()
+    const carve = this.screenMove(input.x, 0)
     const pocket = pocketPoint(wave, this.rideDir)
     const slope = oceanNormal(this.x, this.z, this.time, this.waves)
-    this.vx += input.x * 12 * dt
+    this.vx += carve.x * 12 * dt
+    this.vz += carve.z * 12 * dt
     this.vz += -input.y * 7.2 * dt
     if (input.y > 0.2) this.vz -= 3.4 * input.y * dt
     if (input.y < -0.2) this.vz += (pocket.z - this.z) * dt * 3.2
