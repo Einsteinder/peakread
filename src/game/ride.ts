@@ -22,7 +22,8 @@ function lerpAngle(from: number, to: number, t: number) {
 
 /**
  * Momentum rail carve. Camera-relative W/S trim or stall.
- * Slope generates speed; S checks speed and climbs back toward the pocket.
+ * Slope generates speed. S checks the board and holds the pocket on a moving wave.
+ * Lateral slope is kept weaker than rail input so A and D carve with the same authority.
  */
 export function stepRide(
   body: RideBody,
@@ -31,47 +32,52 @@ export function stepRide(
   slope: { x: number; z: number },
   crestZ: number,
   dt: number,
+  waveVz = -6.35,
 ): RideBody {
   const move = screenMove(input.strafe, input.thrust, cameraForward.x, cameraForward.z)
   const steep = Math.hypot(slope.x, slope.z)
   let { x, z, vx, vz, heading } = body
 
   const stalling = input.thrust < -0.15
-  const slopeScale = stalling ? 0.28 : 1
-  vx += -slope.x * (5.2 + steep * 11) * dt * slopeScale
-  vz += -slope.z * (4.6 + steep * 9.4) * dt * slopeScale
+  const slopeScale = stalling ? 0.015 : 1
+  // Fall-line speed comes mostly from the shoreward face. Cross-slope stays small so rails stay even.
+  vx += -slope.x * (1.6 + steep * 2.4) * dt * slopeScale
+  vz += -slope.z * (5.4 + steep * 10.2) * dt * slopeScale
+  if (!stalling && input.thrust < 0.15) {
+    // A free ride travels with the crest. W trims and S checks that carry.
+    vz += (waveVz - vz) * Math.min(1, dt * 1.8)
+  }
 
   const drive = Math.hypot(move.x, move.z)
   if (!stalling && drive > 0.12) {
     const target = Math.atan2(move.x, move.z)
-    heading = lerpAngle(heading, target, 1 - Math.exp(-dt * (4.2 + drive * 3.4)))
+    heading = lerpAngle(heading, target, 1 - Math.exp(-dt * (4.6 + drive * 3.6)))
   }
 
   if (input.thrust > 0.15) {
-    const trim = 7.4 * input.thrust
+    const trim = 7.6 * input.thrust
     vx += Math.sin(heading) * trim * dt
     vz += Math.cos(heading) * trim * dt
   }
 
   if (stalling) {
     const stall = -input.thrust
-    const damp = Math.max(0, 1 - dt * 7.4 * stall)
-    vx *= damp
-    vz *= damp
-    const back = screenMove(0, -1, cameraForward.x, cameraForward.z)
-    vx += back.x * 16 * stall * dt
-    vz += back.z * 16 * stall * dt
-    const pocketZ = crestZ - 1.15
-    vz += (pocketZ - z) * stall * 8.4 * dt
+    // Check speed and sit in the pocket. The pocket travels with the crest, so S matches wave speed
+    // instead of freezing in world space or sliding down the face.
+    const pocketZ = crestZ - 1.35
+    vz += (waveVz - vz) * Math.min(1, dt * 16 * stall)
+    vz += (pocketZ - z) * 18 * stall * dt
+    if (z < pocketZ - 0.25) vz += 5.5 * stall * dt
+    vx *= Math.max(0, 1 - dt * 4.6 * stall)
   }
 
   if (Math.abs(input.strafe) > 0.12) {
-    const carve = 9.2 * input.strafe
-    vx += move.x * carve * dt
-    vz += move.z * carve * dt
+    // screenMove already carries the strafe sign. Multiplying by strafe again sends both rails the same way.
+    vx += move.x * 11.4 * dt
+    vz += move.z * 11.4 * dt
   }
 
-  const drag = 0.42 + (1 - Math.min(1, steep * 1.4)) * 0.38
+  const drag = stalling ? 0.22 : 0.38 + (1 - Math.min(1, steep * 1.4)) * 0.32
   vx *= Math.max(0, 1 - dt * drag)
   vz *= Math.max(0, 1 - dt * drag)
 

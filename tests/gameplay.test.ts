@@ -2,8 +2,20 @@ import { describe, expect, it } from 'vitest'
 import { PLAY_Z_MAX, PLAY_Z_MIN, SPAWN_Z_MAX, inPlayableZ, spawnCrestZ } from '../src/game/bounds'
 import { closeoutSmartPass, closeoutWipes, holdingOutside } from '../src/game/closeout'
 import { lineupForward, screenMove } from '../src/game/controls'
+import { DIVE_CLEAR, LATE_DIVE_GRACE, diveClearsWhitewater, lateDiveWindow } from '../src/game/duck'
 import { stepRide } from '../src/game/ride'
-import { SPAWN_Z, makeWave, oceanSurface, waveSurfaceShift } from '../src/game/waves'
+import { swellVelocity } from '../src/game/swell'
+import {
+  LINEUP_Z,
+  SPAWN_Z,
+  jackAtCrest,
+  makeWave,
+  oceanNormal,
+  oceanSurface,
+  stepWave,
+  waveSurfaceShift,
+  waveTravelSpeed,
+} from '../src/game/waves'
 
 describe('wave physics XZ sync', () => {
   it('moves the visible surface with chop and lip shift', () => {
@@ -82,20 +94,6 @@ describe('camera-relative ride controls', () => {
     expect(left.x).toBeGreaterThan(0.9)
   })
 
-  it('lets S stall and climb back toward the pocket', () => {
-    const slope = { x: 0, z: -0.42 }
-    const rideForward = { x: 0, z: -1 }
-    let coasting = { x: 0, z: 22, vx: 0, vz: -4.2, heading: Math.PI }
-    let stalled = { ...coasting }
-    for (let i = 0; i < 24; i += 1) {
-      coasting = stepRide(coasting, { strafe: 0, thrust: 0 }, rideForward, slope, 24.2, 1 / 30)
-      stalled = stepRide(stalled, { strafe: 0, thrust: -1 }, rideForward, slope, 24.2, 1 / 30)
-    }
-    expect(stalled.z).toBeGreaterThan(coasting.z)
-    expect(stalled.vz).toBeGreaterThan(coasting.vz)
-    expect(Math.cos(stalled.heading)).toBeLessThan(0)
-  })
-
   it('lets W trim forward along the camera', () => {
     const slope = { x: 0, z: -0.2 }
     let body = { x: 0, z: 22, vx: 0, vz: -1.2, heading: 0 }
@@ -103,6 +101,152 @@ describe('camera-relative ride controls', () => {
       body = stepRide(body, { strafe: 0, thrust: 1 }, forward, slope, 24, 1 / 30)
     }
     expect(body.vz).toBeGreaterThan(-1.2)
+  })
+})
+
+describe('live-wave S stall', () => {
+  it('holds the pocket on a stepping wave instead of sliding down the face', () => {
+    const wave = makeWave('right', -6.8)
+    wave.crestZ = 30
+    wave.amp = 4.4
+    wave.jack = jackAtCrest(wave.crestZ)
+    let coast = { x: -4.2, z: wave.crestZ - 1.4, vx: 1.4, vz: -4.6, heading: Math.atan2(0.72, -1) }
+    let stall = { ...coast }
+    const dt = 1 / 30
+    for (let i = 0; i < 54; i += 1) {
+      stepWave(wave, dt)
+      const coastSlope = oceanNormal(coast.x, coast.z, i * dt, [wave])
+      const stallSlope = oceanNormal(stall.x, stall.z, i * dt, [wave])
+      const forward = { x: Math.sin(coast.heading), z: Math.cos(coast.heading) }
+      coast = stepRide(coast, { strafe: 0, thrust: 0 }, forward, coastSlope, wave.crestZ, dt, -waveTravelSpeed(wave))
+      stall = stepRide(
+        stall,
+        { strafe: 0, thrust: -1 },
+        { x: Math.sin(stall.heading), z: Math.cos(stall.heading) },
+        stallSlope,
+        wave.crestZ,
+        dt,
+        -waveTravelSpeed(wave),
+      )
+    }
+    const pocket = wave.crestZ - 1.35
+    expect(Math.abs(stall.z - pocket)).toBeLessThan(1.15)
+    expect(Math.abs(coast.z - pocket)).toBeGreaterThan(Math.abs(stall.z - pocket) + 1.2)
+    expect(stall.vz).toBeLessThan(-3.2)
+    expect(Math.abs(stall.vz + waveTravelSpeed(wave))).toBeLessThan(1.6)
+  })
+
+  it('recovers the pocket from a live takeoff just behind the crest', () => {
+    const wave = makeWave('right', -6.8)
+    wave.crestZ = 34.5
+    wave.amp = 4.4
+    wave.jack = jackAtCrest(wave.crestZ)
+    let stall = { x: -6.8, z: wave.crestZ + 0.4, vx: 1.6, vz: -3.2, heading: Math.atan2(0.72, -1) }
+    const dt = 1 / 30
+    for (let i = 0; i < 90; i += 1) {
+      stepWave(wave, dt)
+      const slope = oceanNormal(stall.x, stall.z, i * dt, [wave])
+      stall = stepRide(stall, { strafe: 0, thrust: -1 }, { x: 0, z: -1 }, slope, wave.crestZ, dt, -waveTravelSpeed(wave))
+    }
+    expect(Math.abs(stall.z - (wave.crestZ - 1.35))).toBeLessThan(1.2)
+  })
+})
+
+describe('paddle swell', () => {
+  it('moves an idle board with orbital surge over 900 ms', () => {
+    const wave = makeWave('right', -6.8)
+    wave.crestZ = 28.4
+    wave.amp = 4.2
+    wave.jack = 0.8
+    let x = -6.2
+    let z = 26.6
+    let vx = 0
+    let vz = 0
+    const startZ = z
+    const dt = 1 / 30
+    for (let i = 0; i < 27; i += 1) {
+      const force = swellVelocity(x, z, i * dt, [wave])
+      vx += force.vx * dt
+      vz += force.vz * dt
+      x += vx * dt
+      z += vz * dt
+      stepWave(wave, dt)
+    }
+    expect(Math.abs(z - startZ)).toBeGreaterThan(0.28)
+    expect(Math.hypot(vx, vz)).toBeGreaterThan(0.35)
+  })
+
+  it('keeps background chop moving the lineup with no set', () => {
+    const force = swellVelocity(0, LINEUP_Z, 1.7, [])
+    expect(Math.hypot(force.vx, force.vz)).toBeGreaterThan(0.04)
+  })
+})
+
+describe('outer lineup takeoff', () => {
+  it('jacks an incoming set while the crest is still outside z=64', () => {
+    expect(jackAtCrest(96)).toBe(0)
+    expect(jackAtCrest(64)).toBeGreaterThan(0.4)
+    expect(jackAtCrest(50)).toBeGreaterThan(0.65)
+    const wave = makeWave('right', -6.8)
+    wave.crestZ = 66.2
+    for (let i = 0; i < 8; i += 1) stepWave(wave, 1 / 30)
+    expect(wave.crestZ).toBeLessThan(66.2)
+    expect(wave.jack).toBeGreaterThan(0.4)
+    expect(wave.breakT).toBe(0)
+  })
+})
+
+describe('late duck dive', () => {
+  it('clears a timely late dive and still marks a missed dive as inside the wall', () => {
+    expect(lateDiveWindow({ surferZ: 24.6, crestZ: 26.4, breakT: 0.32, jack: 0.86 })).toBe(true)
+    expect(diveClearsWhitewater(DIVE_CLEAR)).toBe(true)
+    expect(diveClearsWhitewater(0)).toBe(false)
+    expect(
+      closeoutWipes({
+        surferZ: 24.6,
+        crestZ: 26.4,
+        jack: 0.9,
+        breakT: 0.42,
+        diving: diveClearsWhitewater(1.2),
+      }),
+    ).toBe(false)
+    expect(
+      closeoutWipes({
+        surferZ: 24.6,
+        crestZ: 26.4,
+        jack: 0.9,
+        breakT: 0.42,
+        diving: false,
+      }),
+    ).toBe(true)
+    expect(LATE_DIVE_GRACE).toBeGreaterThan(0.2)
+    expect(LATE_DIVE_GRACE).toBeLessThan(0.5)
+  })
+})
+
+describe('symmetric rail carve', () => {
+  it('moves left and right by similar amounts against a live face slope', () => {
+    const wave = makeWave('right', -6.8)
+    wave.crestZ = 27.5
+    wave.amp = 4.5
+    wave.jack = 0.82
+    const start = { x: -3.4, z: 25.8, vx: 1.2, vz: -3.6, heading: Math.atan2(0.72, -1) }
+    const slope = oceanNormal(start.x, start.z, 0.4, [wave])
+    const forward = { x: Math.sin(start.heading), z: Math.cos(start.heading) }
+    let left = { ...start }
+    let right = { ...start }
+    for (let i = 0; i < 14; i += 1) {
+      left = stepRide(left, { strafe: -1, thrust: 0 }, forward, slope, wave.crestZ, 1 / 30, -waveTravelSpeed(wave))
+      right = stepRide(right, { strafe: 1, thrust: 0 }, forward, slope, wave.crestZ, 1 / 30, -waveTravelSpeed(wave))
+    }
+    const leftTravel = Math.hypot(left.x - start.x, left.z - start.z)
+    const rightTravel = Math.hypot(right.x - start.x, right.z - start.z)
+    expect(leftTravel).toBeGreaterThan(0.7)
+    expect(rightTravel).toBeGreaterThan(0.7)
+    expect(Math.abs(leftTravel - rightTravel) / Math.max(leftTravel, rightTravel)).toBeLessThan(0.38)
+    expect(Math.sign(left.x - start.x)).not.toBe(Math.sign(right.x - start.x))
+    expect(Math.abs(left.x - start.x)).toBeGreaterThan(0.45)
+    expect(Math.abs(right.x - start.x)).toBeGreaterThan(0.45)
   })
 })
 

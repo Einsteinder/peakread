@@ -48,6 +48,7 @@ export function GameView({
   const [stick, setStick] = useState({ x: 0, y: 0 })
   const [glError, setGlError] = useState(false)
   const [held, setHeld] = useState<'paddle' | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -112,30 +113,37 @@ export function GameView({
       ) : null}
       <div className="game-hud">
         <div className="hud-top">
-          <button type="button" className="hud-chip" onClick={onExit}>
-            {copy.back[lang]}
-          </button>
-          <div className="hud-stats">
-            <span>
-              {copy.wave[lang]} {hud.wave}/{hud.total}
-            </span>
-            <span>
-              {copy.flow[lang]} {hud.score}
-            </span>
-          </div>
-          <div className="hud-toggles">
-            <button type="button" className="hud-chip" onClick={onToggleHints}>
-              {hints ? copy.coachGlow[lang] : copy.pureOcean[lang]}
+          <p className="status-line">
+            {copy.wave[lang]} {hud.wave}/{hud.total} · {copy.flow[lang]} {hud.score}
+          </p>
+          <div className="hud-menu">
+            <button type="button" className="hud-chip menu-toggle" onClick={() => setMenuOpen((open) => !open)}>
+              {copy.menu[lang]}
             </button>
-            <button type="button" className="hud-chip" onClick={onToggleSound}>
-              {sound ? copy.soundOn[lang] : copy.soundOff[lang]}
-            </button>
-            <button type="button" className="hud-chip" onClick={onToggleLang}>
-              {lang === 'en' ? '中文' : 'EN'}
-            </button>
+            {menuOpen ? (
+              <div className="hud-menu-panel">
+                <button type="button" className="hud-chip" onClick={onExit}>
+                  {copy.back[lang]}
+                </button>
+                <button type="button" className="hud-chip" onClick={onToggleHints}>
+                  {hints ? copy.coachGlow[lang] : copy.pureOcean[lang]}
+                </button>
+                <button type="button" className="hud-chip" onClick={onToggleSound}>
+                  {sound ? copy.soundOn[lang] : copy.soundOff[lang]}
+                </button>
+                <button type="button" className="hud-chip" onClick={onToggleLang}>
+                  {lang === 'en' ? '中文' : 'EN'}
+                </button>
+                {mode === 'free' ? (
+                  <button type="button" className="hud-chip" onClick={() => gameRef.current?.endFree()}>
+                    {copy.endSession[lang]}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </div>
-        <div className="meters">
+        <div className={`meters ${hud.stamina < 72 || hud.readiness > 8 || hud.takeoffReady || hud.sprinting ? 'is-live' : ''}`}>
           <div className="stamina">
             <span>{copy.stamina[lang]}</span>
             <div className="stamina-bar">
@@ -167,15 +175,14 @@ export function GameView({
           </button>
         ) : (
           <>
-            <p className="control-hint desktop-hint">{riding ? copy.rideHintDesktop[lang] : copy.paddleHintDesktop[lang]}</p>
-            <p className="control-hint touch-hint">{riding ? copy.rideHint[lang] : copy.paddleHint[lang]}</p>
+            <p key={`desk-${hud.phase}-${hud.action}`} className="control-hint desktop-hint hint-fade">
+              {riding ? copy.rideHintDesktop[lang] : copy.paddleHintDesktop[lang]}
+            </p>
+            <p key={`touch-${hud.phase}-${hud.action}`} className="control-hint touch-hint hint-fade">
+              {riding ? copy.rideHint[lang] : copy.paddleHint[lang]}
+            </p>
           </>
         )}
-        {mode === 'free' ? (
-          <button type="button" className="end-free" onClick={() => gameRef.current?.endFree()}>
-            {copy.endSession[lang]}
-          </button>
-        ) : null}
       </div>
 
       <div

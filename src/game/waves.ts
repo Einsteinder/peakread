@@ -17,6 +17,9 @@ export const SPAWN_Z = 68
 export const BREAK_Z = 18.4
 export const SHORE_Z = -8
 export const WAVE_SPEED = 6.35
+/** Jacking begins while a set is still outside the outer lineup, so z=64 can read the peak. */
+export const JACK_START = 88
+export const JACK_SPAN = 52
 
 export const KIND_INDEX: Record<WaveKind, number> = {
   right: 0,
@@ -221,13 +224,21 @@ export function makeWave(kind: WaveKind, peakX: number): LiveWave {
   }
 }
 
+export function waveTravelSpeed(wave: LiveWave) {
+  return WAVE_SPEED + wave.jack * 1.05 + wave.breakT * 0.7
+}
+
+export function jackAtCrest(crestZ: number) {
+  return clamp((JACK_START - crestZ) / JACK_SPAN, 0, 1)
+}
+
 export function stepWave(wave: LiveWave, dt: number) {
   if (!wave.active) return
-  const speed = WAVE_SPEED + wave.jack * 1.05 + wave.breakT * 0.7
+  const speed = waveTravelSpeed(wave)
   wave.crestZ -= speed * dt
-  const jackStart = 44
-  wave.jack = clamp((jackStart - wave.crestZ) / 20, 0, 1)
-  if (wave.crestZ < BREAK_Z + 10.2 || wave.jack > 0.8) {
+  wave.jack = jackAtCrest(wave.crestZ)
+  // Breaking stays tied to the inner bar. Outer jacking is readable without closing out early.
+  if (wave.crestZ < BREAK_Z + 10.2) {
     wave.breakT = clamp(wave.breakT + dt * (wave.kind === 'closeout' ? 1.28 : 0.72), 0, 1)
   }
   if (wave.breakT > 0.05) {
@@ -274,9 +285,9 @@ export function pocketPoint(wave: LiveWave, rideDir: number): { x: number; z: nu
 
 export function isOpenShoulder(wave: LiveWave, x: number, rideDir: number): boolean {
   if (wave.kind === 'closeout') return false
-  if (wave.kind === 'right') return x >= wave.peakX - 1.4 && x <= peelFront(wave) + 3.6
-  if (wave.kind === 'left') return x <= wave.peakX + 1.4 && x >= peelFront(wave) - 3.6
-  return rideDir >= 0 ? x >= wave.peakX - 0.6 : x <= wave.peakX + 0.6
+  if (wave.kind === 'right') return x >= wave.peakX - 2.2 && x <= peelFront(wave) + 4.4
+  if (wave.kind === 'left') return x <= wave.peakX + 2.2 && x >= peelFront(wave) - 4.4
+  return rideDir >= 0 ? x >= wave.peakX - 1.3 : x <= wave.peakX + 1.3
 }
 
 function clamp(n: number, a: number, b: number) {

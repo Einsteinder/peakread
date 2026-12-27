@@ -1,10 +1,45 @@
-import * as THREE from 'three'
+import {
+  ACESFilmicToneMapping,
+  BackSide,
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
+  DirectionalLight,
+  DoubleSide,
+  Float32BufferAttribute,
+  FogExp2,
+  Group,
+  HemisphereLight,
+  Material,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  Object3D,
+  PCFSoftShadowMap,
+  PMREMGenerator,
+  PerspectiveCamera,
+  Points,
+  PointsMaterial,
+  SRGBColorSpace,
+  Scene,
+  ShaderMaterial,
+  SphereGeometry,
+  Texture,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from 'three'
 import { OceanAudio } from './audio'
 import { PLAY_X, PLAY_Z_MAX, PLAY_Z_MIN, guideBound, spawnCrestZ } from './bounds'
 import { closeoutSmartPass, closeoutWipes } from './closeout'
+import { DIVE_CLEAR, DIVE_COOLDOWN, DIVE_DURATION, LATE_DIVE_GRACE, diveClearsWhitewater } from './duck'
 import { stepRide } from './ride'
+import { integrateSwell } from './swell'
+import { buildCoast } from './coast'
+import { makeOceanGeometry } from './oceanMesh'
+import { createPostFx, type PostFx } from './postfx'
 import { lipFragment, lipVertex, skyFragment, skyVertex, waterFragment, waterVertex } from './shaders'
-import { buildSurferRig } from './surferRig'
+import { buildSurferRig, type SurferRig } from './surferRig'
 import {
   BREAK_Z,
   KIND_INDEX,
@@ -13,7 +48,6 @@ import {
   baseAmp,
   brokenAlong,
   dailyKinds,
-  envelope,
   isOpenShoulder,
   makeWave,
   oceanFoam,
@@ -22,6 +56,7 @@ import {
   peakFor,
   pocketPoint,
   stepWave,
+  waveTravelSpeed,
   type LiveWave,
   type WaveKind,
 } from './waves'
@@ -92,9 +127,10 @@ type Options = {
 type RiderState = 'paddle' | 'ride' | 'wipeout' | 'debrief'
 
 const MAX_WAVES = 4
-const SUN_DIR = new THREE.Vector3(-0.28, 0.42, 0.76).normalize()
-const LIP_X = 72
-const LIP_Y = 16
+const SUN_DIR = new Vector3(-0.62, 0.26, 0.48).normalize()
+const LIP_X = 88
+const LIP_Y = 26
+const LIP_SHELLS = 2
 const PADDLE_X = PLAY_X
 const PADDLE_Z_MIN = PLAY_Z_MIN
 const PADDLE_Z_MAX = PLAY_Z_MAX
@@ -103,28 +139,34 @@ const RIDE_Z_MIN = PLAY_Z_MIN
 const RIDE_Z_MAX = PLAY_Z_MAX
 
 export class SurferGame {
-  private renderer: THREE.WebGLRenderer
-  private scene = new THREE.Scene()
-  private camera: THREE.PerspectiveCamera
-  private sky: THREE.Mesh
-  private coast = new THREE.Group()
-  private water: THREE.Mesh
-  private material: THREE.ShaderMaterial
-  private lip: THREE.Mesh
+  private renderer: WebGLRenderer
+  private scene = new Scene()
+  private camera: PerspectiveCamera
+  private sky: Mesh
+  private coast = new Group()
+  private water: Mesh
+  private material: ShaderMaterial
+  private lip: Mesh
   private lipBreak: Float32Array
-  private surfer = new THREE.Group()
-  private prone = new THREE.Group()
-  private stand = new THREE.Group()
-  private arms: THREE.Object3D[] = []
-  private spray: THREE.Points
+  private post: PostFx
+  private sunLight: DirectionalLight
+  private envMap: Texture | null = null
+  private sunUv = new Vector2(0.7, 0.78)
+  private sunWorld = new Vector3()
+  private rig: SurferRig | null = null
+  private surfer = new Group()
+  private prone = new Group()
+  private stand = new Group()
+  private frameMs = 16
+  private spray: Points
   private sprayVel: Float32Array
-  private sprayMapTex: THREE.CanvasTexture
-  private bubbles = new THREE.Group()
-  private bubbleMat: THREE.MeshBasicMaterial
-  private lipSpray: THREE.Points
+  private sprayMapTex: CanvasTexture
+  private bubbles = new Group()
+  private bubbleMat: MeshBasicMaterial
+  private lipSpray: Points
   private lipVel: Float32Array
-  private wake: THREE.Mesh
-  private wakePts: THREE.Vector3[] = []
+  private wake: Mesh
+  private wakePts: Vector3[] = []
   private audio = new OceanAudio()
   private waves: LiveWave[] = []
   private queue: WaveKind[] = []
@@ -173,7 +215,7 @@ export class SurferGame {
   private hudClock = 0
   private paddleClock = 0
   private canvas: HTMLCanvasElement
-  private look = new THREE.Vector3()
+  private look = new Vector3()
   private logs: WaveLog[] = []
   private debrief: WaveLog | null = null
   private debriefUntil = 0
@@ -181,6 +223,10 @@ export class SurferGame {
   private popupBlend = 0
   private diveTimer = 0
   private diveCooldown = 0
+  private diveClearLeft = 0
+  private insideClock = 0
+  private caughtInside = false
+  private closeoutInside = false
   private pumpBlend = 0
   private lastPumpAt = -99
   private kickTimer = 0
@@ -210,29 +256,43 @@ export class SurferGame {
     const context = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' })
       ?? canvas.getContext('webgl', { antialias: true, powerPreference: 'high-performance' })
     if (!context) throw new Error('WebGL unavailable')
-    this.renderer = new THREE.WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, window.innerWidth < 760 ? 1.25 : 1.55))
-    this.renderer.setClearColor(0x7eafb8, 1)
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.08
+    this.renderer = new WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, window.innerWidth < 760 ? 1.15 : 1.45))
+    this.renderer.setClearColor(0x8aa8ae, 1)
+    this.renderer.outputColorSpace = SRGBColorSpace
+    this.renderer.toneMapping = ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 0.94
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = PCFSoftShadowMap
 
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 360)
+    this.camera = new PerspectiveCamera(50, 1, 0.1, 420)
     this.camera.position.set(1.6, 5.4, LINEUP_Z - 11.6)
     this.look.set(0, 1.7, LINEUP_Z + 16)
     this.camera.lookAt(this.look)
     this.camera.updateMatrixWorld()
 
-    this.scene.fog = new THREE.Fog(0x86a8ae, 70, 188)
-    this.scene.add(new THREE.HemisphereLight(0xf4ead8, 0x16343a, 1.12))
-    const sun = new THREE.DirectionalLight(0xffe4b8, 1.85)
-    sun.position.copy(SUN_DIR).multiplyScalar(52)
-    this.scene.add(sun)
+    this.scene.fog = new FogExp2(0x8aa4aa, 0.0015)
+    this.scene.add(new HemisphereLight(0xf3e6d0, 0x1a3330, 0.42))
+    this.sunLight = new DirectionalLight(0xffe1b0, 2.35)
+    this.sunLight.position.copy(SUN_DIR).multiplyScalar(78)
+    this.sunLight.castShadow = true
+    const shadowRes = window.innerWidth < 760 ? 1024 : 2048
+    this.sunLight.shadow.mapSize.set(shadowRes, shadowRes)
+    this.sunLight.shadow.camera.near = 8
+    this.sunLight.shadow.camera.far = 180
+    this.sunLight.shadow.camera.left = -70
+    this.sunLight.shadow.camera.right = 70
+    this.sunLight.shadow.camera.top = 70
+    this.sunLight.shadow.camera.bottom = -70
+    this.sunLight.shadow.bias = -0.00035
+    this.sunLight.shadow.normalBias = 0.03
+    this.scene.add(this.sunLight)
+    this.scene.add(this.sunLight.target)
 
-    this.sky = new THREE.Mesh(
-      new THREE.SphereGeometry(260, 40, 24),
-      new THREE.ShaderMaterial({
-        side: THREE.BackSide,
+    this.sky = new Mesh(
+      new SphereGeometry(280, 48, 28),
+      new ShaderMaterial({
+        side: BackSide,
         depthWrite: false,
         uniforms: { uSunDir: { value: SUN_DIR.clone() } },
         vertexShader: skyVertex,
@@ -240,13 +300,13 @@ export class SurferGame {
       }),
     )
     this.scene.add(this.sky)
+    this.buildEnvironment()
 
     const mobile = window.innerWidth < 760
-    const segmentsX = mobile ? 128 : 196
-    const segmentsZ = mobile ? 148 : 220
-    const geometry = new THREE.PlaneGeometry(220, 240, segmentsX, segmentsZ)
-    geometry.rotateX(-Math.PI / 2)
-    this.material = new THREE.ShaderMaterial({
+    const segmentsX = mobile ? 148 : 220
+    const segmentsZ = mobile ? 168 : 248
+    const geometry = makeOceanGeometry(segmentsX, segmentsZ)
+    this.material = new ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
         uCount: { value: 0 },
@@ -258,8 +318,8 @@ export class SurferGame {
         uBreak: { value: [0, 0, 0, 0] },
         uPeel: { value: [0, 0, 0, 0] },
         uSunDir: { value: SUN_DIR.clone() },
-        uCameraPos: { value: new THREE.Vector3() },
-        uSurfer: { value: new THREE.Vector2() },
+        uCameraPos: { value: new Vector3() },
+        uSurfer: { value: new Vector2() },
         uHeading: { value: 0 },
         uSpeed: { value: 0 },
         uStroke: { value: 0 },
@@ -273,41 +333,47 @@ export class SurferGame {
       fragmentShader: waterFragment,
     })
     this.material.toneMapped = true
-    this.water = new THREE.Mesh(geometry, this.material)
+    this.water = new Mesh(geometry, this.material)
     this.scene.add(this.water)
 
-    const lipGeo = new THREE.PlaneGeometry(1, 1, LIP_X, LIP_Y)
-    this.lipBreak = new Float32Array((LIP_X + 1) * (LIP_Y + 1))
-    lipGeo.setAttribute('aBreak', new THREE.BufferAttribute(this.lipBreak, 1))
-    lipGeo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array((LIP_X + 1) * (LIP_Y + 1) * 3), 3))
-    this.lip = new THREE.Mesh(
+    const lipCount = (LIP_X + 1) * (LIP_Y + 1) * LIP_SHELLS
+    const lipGeo = new BufferGeometry()
+    lipGeo.setAttribute('position', new BufferAttribute(new Float32Array(lipCount * 3), 3))
+    lipGeo.setAttribute('uv', new BufferAttribute(new Float32Array(lipCount * 2), 2))
+    lipGeo.setAttribute('normal', new BufferAttribute(new Float32Array(lipCount * 3), 3))
+    this.lipBreak = new Float32Array(lipCount)
+    lipGeo.setAttribute('aBreak', new BufferAttribute(this.lipBreak, 1))
+    lipGeo.setIndex(this.lipIndices())
+    this.lip = new Mesh(
       lipGeo,
-      new THREE.ShaderMaterial({
+      new ShaderMaterial({
         uniforms: {
           uTime: { value: 0 },
           uSunDir: { value: SUN_DIR.clone() },
-          uCameraPos: { value: new THREE.Vector3() },
+          uCameraPos: { value: new Vector3() },
         },
         vertexShader: lipVertex,
         fragmentShader: lipFragment,
         transparent: true,
         depthWrite: false,
-        side: THREE.DoubleSide,
+        side: DoubleSide,
       }),
     )
     this.lip.frustumCulled = false
     this.scene.add(this.lip)
 
-    this.buildCoast()
+    this.coast = buildCoast()
+    this.scene.add(this.coast)
     this.buildSurfer()
     this.scene.add(this.surfer)
+    this.post = createPostFx(this.renderer, this.scene, this.camera, mobile)
 
     this.sprayMapTex = this.sprayMap()
     const spray = this.makeSpray(220, 0.09)
     this.spray = spray.points
     this.sprayVel = spray.vel
     this.scene.add(this.spray)
-    this.bubbleMat = new THREE.MeshBasicMaterial({
+    this.bubbleMat = new MeshBasicMaterial({
       color: 0xf4fbf8,
       transparent: true,
       opacity: 0.72,
@@ -321,14 +387,14 @@ export class SurferGame {
     this.lipVel = lip.vel
     this.scene.add(this.lipSpray)
 
-    this.wake = new THREE.Mesh(
-      new THREE.BufferGeometry(),
-      new THREE.MeshBasicMaterial({
+    this.wake = new Mesh(
+      new BufferGeometry(),
+      new MeshBasicMaterial({
         color: 0xd7efe8,
         transparent: true,
-        opacity: 0.28,
+        opacity: 0.0,
         depthWrite: false,
-        side: THREE.DoubleSide,
+        side: DoubleSide,
       }),
     )
     this.wake.frustumCulled = false
@@ -395,34 +461,44 @@ export class SurferGame {
     this.unbind()
     this.audio.dispose()
     this.renderer.dispose()
+    this.post.dispose()
+    this.envMap?.dispose()
+    this.sunLight.shadow.map?.dispose()
     this.material.dispose()
     this.water.geometry.dispose()
     this.lip.geometry.dispose()
-    ;(this.lip.material as THREE.Material).dispose()
+    ;(this.lip.material as Material).dispose()
     this.sky.geometry.dispose()
-    ;(this.sky.material as THREE.Material).dispose()
+    ;(this.sky.material as Material).dispose()
     this.disposeObject(this.coast)
     this.disposeObject(this.surfer)
     this.disposeObject(this.bubbles)
     this.bubbleMat.dispose()
     this.spray.geometry.dispose()
     this.lipSpray.geometry.dispose()
-    ;(this.spray.material as THREE.Material).dispose()
-    ;(this.lipSpray.material as THREE.Material).dispose()
+    ;(this.spray.material as Material).dispose()
+    ;(this.lipSpray.material as Material).dispose()
     this.sprayMapTex.dispose()
     this.wake.geometry.dispose()
-    ;(this.wake.material as THREE.Material).dispose()
+    ;(this.wake.material as Material).dispose()
     const host = window as Window & { __peakread?: { owner?: SurferGame } }
     if (host.__peakread?.owner === this) delete host.__peakread
   }
 
-  private disposeObject(root: THREE.Object3D) {
+  private disposeObject(root: Object3D) {
     root.traverse((child) => {
-      const mesh = child as THREE.Mesh
+      const mesh = child as Mesh
       if (mesh.geometry) mesh.geometry.dispose()
       const material = mesh.material
-      if (Array.isArray(material)) material.forEach((item) => item.dispose())
-      else if (material) material.dispose()
+      const disposeMaterial = (item: Material) => {
+        const mapped = item as MeshStandardMaterial
+        mapped.map?.dispose()
+        mapped.normalMap?.dispose()
+        mapped.roughnessMap?.dispose()
+        item.dispose()
+      }
+      if (Array.isArray(material)) material.forEach(disposeMaterial)
+      else if (material) disposeMaterial(material)
     })
   }
 
@@ -462,6 +538,12 @@ export class SurferGame {
       catchWave: () => this.debugCatch(),
       holdBack: () => this.debugHoldBack(),
       enterCloseout: () => this.debugEnterCloseout(),
+      place: (x: number, z: number) => {
+        this.x = x
+        this.z = z
+        this.vx = 0
+        this.vz = 0
+      },
       skipDebrief: () => this.skipDebrief(),
       popup: () => this.tryPopup(false),
       duck: () => this.startDuckDive(),
@@ -510,27 +592,28 @@ export class SurferGame {
     const ctx = canvas.getContext('2d')
     if (ctx) {
       const gradient = ctx.createRadialGradient(32, 32, 2, 32, 32, 30)
-      gradient.addColorStop(0, 'rgba(255,255,255,0.95)')
-      gradient.addColorStop(0.45, 'rgba(236,246,244,0.55)')
+      gradient.addColorStop(0, 'rgba(255,255,255,0.9)')
+      gradient.addColorStop(0.28, 'rgba(236,246,244,0.42)')
+      gradient.addColorStop(0.62, 'rgba(220,236,232,0.12)')
       gradient.addColorStop(1, 'rgba(255,255,255,0)')
       ctx.fillStyle = gradient
       ctx.fillRect(0, 0, 64, 64)
     }
-    const texture = new THREE.CanvasTexture(canvas)
+    const texture = new CanvasTexture(canvas)
     texture.needsUpdate = true
     return texture
   }
 
   private makeSpray(count: number, size: number) {
-    const geo = new THREE.BufferGeometry()
+    const geo = new BufferGeometry()
     const pos = new Float32Array(count * 3)
     const vel = new Float32Array(count * 3)
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-    const points = new THREE.Points(
+    geo.setAttribute('position', new BufferAttribute(pos, 3))
+    const points = new Points(
       geo,
-      new THREE.PointsMaterial({
-        color: 0xf4fbf8,
-        size,
+      new PointsMaterial({
+        color: 0xf7fbf8,
+        size: size * 0.72,
         map: this.sprayMapTex,
         transparent: true,
         opacity: 0,
@@ -542,88 +625,46 @@ export class SurferGame {
     return { points, vel }
   }
 
-  private buildCoast() {
-    const sandGeo = new THREE.PlaneGeometry(280, 72, 48, 18)
-    sandGeo.rotateX(-Math.PI / 2)
-    const sandPos = sandGeo.getAttribute('position') as THREE.BufferAttribute
-    const sandCol = new Float32Array(sandPos.count * 3)
-    for (let i = 0; i < sandPos.count; i += 1) {
-      const x = sandPos.getX(i)
-      const z = sandPos.getZ(i)
-      const dune = Math.sin(x * 0.04) * 0.18 + Math.sin(z * 0.11 + x * 0.03) * 0.12
-      sandPos.setY(i, dune)
-      const wet = THREE.MathUtils.clamp((z + 18) / 16, 0, 1)
-      sandCol[i * 3] = 0.72 - wet * 0.18
-      sandCol[i * 3 + 1] = 0.62 - wet * 0.16
-      sandCol[i * 3 + 2] = 0.44 - wet * 0.1
-    }
-    sandGeo.setAttribute('color', new THREE.BufferAttribute(sandCol, 3))
-    sandGeo.computeVertexNormals()
-    const sand = new THREE.Mesh(
-      sandGeo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0.02 }),
-    )
-    sand.position.set(0, -1.55, -42)
-    this.coast.add(sand)
-
-    const wet = new THREE.Mesh(
-      new THREE.PlaneGeometry(280, 16, 24, 4),
-      new THREE.MeshStandardMaterial({ color: 0x7d6a4c, roughness: 0.28, metalness: 0.08 }),
-    )
-    wet.rotation.x = -Math.PI / 2
-    wet.position.set(0, -1.25, -16)
-    this.coast.add(wet)
-
-    this.coast.add(this.makeHill(-86, 38, 28, 16, 0x3f4d46))
-    this.coast.add(this.makeHill(-112, 72, 24, 12, 0x4a5850))
-    this.coast.add(this.makeHill(98, 78, 30, 13, 0x4e5a52))
-    this.coast.add(this.makeHill(128, 112, 34, 9, 0x5a655c))
-
-    const rock = new THREE.MeshStandardMaterial({ color: 0x46524c, roughness: 0.9 })
-    for (let i = 0; i < 9; i += 1) {
-      const mesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5 + (i % 3) * 0.5, 1), rock)
-      mesh.position.set(-48 - (i % 3) * 1.9, 0.35 + (i % 3) * 0.32, 6 + i * 4.8)
-      mesh.scale.set(1.5, 0.75 + (i % 2) * 0.28, 1.45)
-      mesh.rotation.set(0.2, i * 0.5, 0.1)
-      this.coast.add(mesh)
-    }
-    this.scene.add(this.coast)
+  private buildEnvironment() {
+    const pmrem = new PMREMGenerator(this.renderer)
+    const envScene = new Scene()
+    const envSky = this.sky.clone()
+    envSky.material = (this.sky.material as Material).clone()
+    envScene.add(envSky)
+    const target = pmrem.fromScene(envScene, 0.02)
+    this.envMap = target.texture
+    this.scene.environment = this.envMap
+    envSky.geometry.dispose()
+    ;(envSky.material as Material).dispose()
+    pmrem.dispose()
   }
 
-  private makeHill(x: number, z: number, radius: number, height: number, color: number) {
-    const geo = new THREE.PlaneGeometry(radius * 2.2, radius * 2.2, 28, 28)
-    geo.rotateX(-Math.PI / 2)
-    const pos = geo.getAttribute('position') as THREE.BufferAttribute
-    const colors = new Float32Array(pos.count * 3)
-    const base = new THREE.Color(color)
-    for (let i = 0; i < pos.count; i += 1) {
-      const px = pos.getX(i)
-      const pz = pos.getZ(i)
-      const dist = Math.hypot(px, pz) / radius
-      const fall = Math.max(0, 1 - dist * dist)
-      const ridge = Math.sin(px * 0.18) * 0.8 + Math.sin(pz * 0.22 + 1.4) * 0.55
-      pos.setY(i, fall * height + ridge * fall)
-      const shade = 0.78 + fall * 0.28 + Math.sin(px * 0.3) * 0.04
-      colors[i * 3] = base.r * shade
-      colors[i * 3 + 1] = base.g * shade
-      colors[i * 3 + 2] = base.b * shade
+  private lipIndices() {
+    const cols = LIP_X + 1
+    const rows = LIP_Y + 1
+    const indices: number[] = []
+    for (let shell = 0; shell < LIP_SHELLS; shell += 1) {
+      const base = shell * cols * rows
+      for (let row = 0; row < LIP_Y; row += 1) {
+        for (let col = 0; col < LIP_X; col += 1) {
+          const a = base + row * cols + col
+          const b = a + 1
+          const c = a + cols
+          const d = c + 1
+          if (shell === 0) indices.push(a, c, b, b, c, d)
+          else indices.push(a, b, c, b, d, c)
+        }
+      }
     }
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-    geo.computeVertexNormals()
-    const mesh = new THREE.Mesh(
-      geo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, flatShading: false }),
-    )
-    mesh.position.set(x, -0.4, z)
-    return mesh
+    return indices
   }
 
   private buildSurfer() {
     const rig = buildSurferRig()
+    this.rig = rig
     this.surfer = rig.root
     this.prone = rig.prone
     this.stand = rig.stand
-    this.arms = rig.arms
   }
 
   private bind() {
@@ -709,12 +750,15 @@ export class SurferGame {
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / Math.max(1, height)
     this.camera.updateProjectionMatrix()
+    this.post.setSize(width, height, this.renderer.getPixelRatio())
   }
 
   private tick = (now: number) => {
     if (!this.running) return
     const raw = Math.max(0, (now - this.last) / 1000)
+    this.frameMs = this.frameMs * 0.9 + raw * 1000 * 0.1
     this.last = now
+    this.adaptQuality()
     let remaining = Math.min(0.25, raw)
     while (remaining > 0) {
       const dt = Math.min(1 / 30, remaining)
@@ -725,8 +769,34 @@ export class SurferGame {
     this.syncUniforms()
     this.updateLip()
     this.updateWake()
-    this.renderer.render(this.scene, this.camera)
+    this.updateSunScreen()
+    this.post.setTime(this.time)
+    this.post.composer.render()
     this.raf = requestAnimationFrame(this.tick)
+  }
+
+  private adaptQuality() {
+    const mobile = window.innerWidth < 760
+    const cap = mobile ? 1.15 : 1.45
+    const floor = mobile ? 0.85 : 1
+    const current = this.renderer.getPixelRatio()
+    let next = current
+    if (this.frameMs > 28 && current > floor) next = Math.max(floor, current - 0.08)
+    else if (this.frameMs < 18 && current < cap) next = Math.min(cap, current + 0.04)
+    if (Math.abs(next - current) > 0.01) {
+      this.renderer.setPixelRatio(next)
+      this.resize()
+    }
+  }
+
+  private updateSunScreen() {
+    this.sunWorld.copy(this.camera.position).addScaledVector(SUN_DIR, 180)
+    this.sunWorld.project(this.camera)
+    this.sunUv.set(this.sunWorld.x * 0.5 + 0.5, this.sunWorld.y * 0.5 + 0.5)
+    const visible = this.sunWorld.z < 1 && this.sunUv.x > -0.1 && this.sunUv.x < 1.1 && this.sunUv.y > -0.1 && this.sunUv.y < 1.1
+    this.post.setSun(this.sunUv, visible ? 1 : 0.15)
+    this.sunLight.target.position.set(this.x, 0, this.z)
+    this.sunLight.position.copy(this.sunLight.target.position).addScaledVector(SUN_DIR, 78)
   }
 
   private stepOcean(dt: number) {
@@ -789,7 +859,7 @@ export class SurferGame {
   }
 
   private floatSurfer(dt: number) {
-    this.applySwellForces(dt * 0.65)
+    this.applySwellForces(dt, 0.85)
     this.vx *= Math.max(0, 1 - dt * 1.4)
     this.vz *= Math.max(0, 1 - dt * 1.4)
     const guidedX = guideBound(this.x, this.vx, -PADDLE_X, PADDLE_X, dt)
@@ -825,6 +895,10 @@ export class SurferGame {
     this.lastResolved = null
     this.diveTimer = 0
     this.diveCooldown = 0
+    this.diveClearLeft = 0
+    this.insideClock = 0
+    this.caughtInside = false
+    this.closeoutInside = false
     this.pumpBlend = 0
     this.kickTimer = 0
     this.sprinting = false
@@ -848,7 +922,7 @@ export class SurferGame {
 
   /** Screen-right and screen-forward on the water, from the active camera. */
   private screenMove(strafe: number, thrust: number) {
-    const forward = new THREE.Vector3()
+    const forward = new Vector3()
     this.camera.getWorldDirection(forward)
     forward.y = 0
     if (forward.lengthSq() < 1e-5) {
@@ -867,6 +941,7 @@ export class SurferGame {
   private updatePaddle(dt: number) {
     this.diveCooldown = Math.max(0, this.diveCooldown - dt)
     if (this.diveTimer > 0) this.diveTimer = Math.max(0, this.diveTimer - dt)
+    if (this.diveClearLeft > 0) this.diveClearLeft = Math.max(0, this.diveClearLeft - dt)
     if (this.duckPressed) this.startDuckDive()
 
     const input = this.inputVector()
@@ -875,10 +950,11 @@ export class SurferGame {
     if (this.sprinting && Math.hypot(input.x, input.y) < 0.18) input.y = 1
     const move = this.screenMove(input.x, input.y)
     const speed = diving ? 3.4 : this.sprinting ? 10.6 : 6.6
-    const accel = Math.min(1, dt * 8.5)
+    const idle = Math.hypot(input.x, input.y) < 0.08 && !this.sprinting
+    const accel = Math.min(1, dt * (idle ? 0.85 : 8.5))
     this.vx += (move.x * speed - this.vx) * accel
     this.vz += (move.z * speed - this.vz) * accel
-    this.applySwellForces(dt)
+    this.applySwellForces(dt, idle ? 1 : 0.72)
     const guidedX = guideBound(this.x, this.vx, -PADDLE_X, PADDLE_X, dt)
     const guidedZ = guideBound(this.z, this.vz, PADDLE_Z_MIN, PADDLE_Z_MAX, dt)
     this.x = guidedX.pos
@@ -912,27 +988,22 @@ export class SurferGame {
       else this.readiness = Math.max(0, this.readiness - dt * 10)
     }
 
-    if (!diving) this.checkCaughtInside()
+    this.checkCaughtInside(dt)
     if (this.popupPressed) this.tryPopup(false)
   }
 
-  private applySwellForces(dt: number) {
-    for (const wave of this.waves) {
-      if (!wave.active) continue
-      const dz = this.z - wave.crestZ
-      const env = envelope(this.x - wave.peakX, wave.kind)
-      const reach = Math.exp(-(dz * dz) / 26)
-      const draw = dz > 0.4 ? -1 : dz < -0.6 ? 0.42 : -0.15
-      this.vz += draw * wave.amp * env * reach * 0.48 * dt
-      this.vx += (wave.peakX - this.x) * env * reach * 0.06 * dt
-      this.vz += Math.sin(this.time * 1.7 + dz * 0.35) * 0.18 * env * reach * dt
-    }
+  private applySwellForces(dt: number, scale = 1) {
+    const body = { x: this.x, z: this.z, vx: this.vx, vz: this.vz }
+    integrateSwell(body, this.time, this.waves, dt, scale)
+    this.vx = body.vx
+    this.vz = body.vz
   }
 
   private startDuckDive() {
     if (this.state !== 'paddle' || this.diveTimer > 0 || this.diveCooldown > 0 || this.stamina < 8) return
-    this.diveTimer = 1.05
-    this.diveCooldown = 1.2
+    this.diveTimer = DIVE_DURATION
+    this.diveCooldown = DIVE_COOLDOWN
+    this.diveClearLeft = DIVE_CLEAR
     this.stamina = Math.max(0, this.stamina - 11)
     this.vz *= 0.82
     this.vx *= 0.86
@@ -940,26 +1011,42 @@ export class SurferGame {
     this.burstBubbles()
   }
 
-  private checkCaughtInside() {
+  private checkCaughtInside(dt: number) {
     const wave = this.nearestWave()
     if (!wave) return
+    if (this.duckPressed) this.startDuckDive()
+    const diving = diveClearsWhitewater(this.diveClearLeft)
     const distCrest = Math.abs(wave.crestZ - this.z)
     const foam = oceanFoam(this.x, this.z, this.waves)
-    if (
+    const closeoutOpts = {
+      surferZ: this.z,
+      crestZ: wave.crestZ,
+      jack: wave.jack,
+      breakT: wave.breakT,
+      diving,
+    }
+    const closeoutCaught = wave.kind === 'closeout' && closeoutWipes(closeoutOpts)
+    // A hitch can carry the crest past a surfer who was inside on the previous sample.
+    const sweptCaught =
       wave.kind === 'closeout' &&
-      closeoutWipes({
-        surferZ: this.z,
-        crestZ: wave.crestZ,
-        jack: wave.jack,
-        breakT: wave.breakT,
-        diving: this.diveTimer > 0,
-      })
-    ) {
-      this.wipe(this.labels.closeoutWipe)
+      closeoutWipes({ ...closeoutOpts, crestZ: wave.crestZ + waveTravelSpeed(wave) * dt })
+    const foamCaught = foam > 0.72 && wave.breakT > 0.18 && distCrest < 2.5
+    if (diving) {
+      this.insideClock = 0
+      this.caughtInside = false
+      this.closeoutInside = false
       return
     }
-    if (this.takeoffReady()) return
-    if (foam > 0.72 && wave.breakT > 0.18 && distCrest < 2.5) this.wipe(this.labels.latePopup)
+    if (closeoutCaught || sweptCaught) this.closeoutInside = true
+    if (this.takeoffReady() || (!closeoutCaught && !foamCaught)) {
+      this.insideClock = 0
+      return
+    }
+    this.caughtInside = true
+    // A short grace lets a late duck under the lip start before the wipe lands.
+    this.insideClock += dt
+    if (this.insideClock <= LATE_DIVE_GRACE) return
+    this.wipe(closeoutCaught ? this.labels.closeoutWipe : this.labels.latePopup)
   }
 
   private takeoffReady() {
@@ -967,7 +1054,7 @@ export class SurferGame {
     if (!wave || wave.kind === 'closeout' || this.state !== 'paddle') return false
     const distCrest = wave.crestZ - this.z
     const distPeak = Math.abs(this.x - wave.peakX)
-    return distCrest < 5.1 && distCrest > -0.9 && wave.jack > 0.46 && distPeak <= 5.4
+    return distCrest < 5.4 && distCrest > -0.9 && wave.jack > 0.4 && distPeak <= 5.6
   }
 
   private tryPopup(force: boolean) {
@@ -1041,19 +1128,24 @@ export class SurferGame {
     const input = this.inputVector()
     const pocket = pocketPoint(wave, this.rideDir)
     const slope = oceanNormal(this.x, this.z, this.time, this.waves)
+    const cameraForward = new Vector3()
+    this.camera.getWorldDirection(cameraForward)
+    const prevX = this.x
+    const prevZ = this.z
     const next = stepRide(
       { x: this.x, z: this.z, vx: this.vx, vz: this.vz, heading: this.heading },
       { strafe: input.x, thrust: input.y },
-      { x: Math.sin(this.heading), z: Math.cos(this.heading) },
+      { x: cameraForward.x, z: cameraForward.z },
       { x: slope.x, z: slope.z },
       wave.crestZ,
       dt,
+      -waveTravelSpeed(wave),
     )
-    this.x = next.x
-    this.z = next.z
     this.vx = next.vx
     this.vz = next.vz
     this.heading = next.heading
+    this.x = prevX
+    this.z = prevZ
     if (this.pumpPressed) this.applyPump()
     if (this.kickPressed && this.kickTimer <= 0) {
       this.kickTimer = 0.46
@@ -1084,7 +1176,8 @@ export class SurferGame {
       if (Math.random() < dt * 8) this.audio.carve()
       this.emitRailSpray()
     }
-    if (foam > 0.58 || (!open && this.rideTime > 0.7)) {
+    const carving = Math.abs(this.inputVector().x) > 0.2
+    if (foam > 0.7 || (!open && this.rideTime > (carving ? 1.15 : 0.85) && foam > 0.28)) {
       this.wipe(wave.kind === 'closeout' ? this.labels.closeoutWipe : this.labels.latePopup)
       return
     }
@@ -1157,9 +1250,11 @@ export class SurferGame {
       if (!passed) continue
       wave.resolved = true
       this.lastResolved = wave
-      if (
+      if (wave.kind === 'closeout' && (this.caughtInside || this.closeoutInside) && this.diveClearLeft <= 0 && this.diveTimer <= 0) {
+        this.wipe(this.labels.closeoutWipe)
+      } else if (
         wave.kind === 'closeout' &&
-        closeoutSmartPass({ surferZ: this.z, crestZ: wave.crestZ, diving: this.diveTimer > 0 })
+        closeoutSmartPass({ surferZ: this.z, crestZ: wave.crestZ, diving: this.diveClearLeft > 0 || this.diveTimer > 0 })
       ) {
         this.score += 150
         this.smartPasses += 1
@@ -1189,7 +1284,7 @@ export class SurferGame {
     this.kickTimer = 0
     this.sprinting = false
     this.paddleHeld = false
-    this.debriefUntil = performance.now() + 1800
+    this.debriefUntil = performance.now() + 4200
     this.emitHud()
   }
 
@@ -1223,7 +1318,7 @@ export class SurferGame {
     const surface = oceanSurface(this.x, this.z, this.time, this.waves)
     const n = oceanNormal(this.x, this.z, this.time, this.waves)
     const diving = this.diveTimer > 0
-    const plunge = diving ? Math.sin((1 - this.diveTimer / 1.05) * Math.PI) : 0
+    const plunge = diving ? Math.sin((1 - this.diveTimer / DIVE_DURATION) * Math.PI) : 0
     this.surfer.position.set(surface.x, surface.y + 0.02 - plunge * 0.72, surface.z)
     this.surfer.rotation.y = this.heading
     const riding = this.state === 'ride' || (this.state === 'debrief' && this.popupBlend > 0.5)
@@ -1234,8 +1329,14 @@ export class SurferGame {
     const strokeRate = this.sprinting ? 16.8 : 9.2
     const strokeAmp = this.sprinting ? 1.08 : 0.68
     const stroke = this.state === 'paddle' && !diving ? Math.sin(this.time * strokeRate) * strokeAmp : 0
-    this.arms.forEach((arm, index) => {
-      arm.rotation.x = diving ? 0.85 : stroke * (index === 0 ? 1 : -1)
+    this.rig?.pose({
+      riding,
+      diving,
+      pumping: this.pumpBlend,
+      popup: this.popupBlend,
+      carve: riding ? this.inputVector().x : 0,
+      stroke,
+      time: this.time,
     })
     if (this.state === 'wipeout') {
       this.surfer.rotation.z = Math.sin(this.time * 16) * 0.95
@@ -1277,11 +1378,12 @@ export class SurferGame {
           ? surface.x
           : surface.x * 0.72 + focusX * 0.28
     const side = diving ? 4.8 : narrow ? 0 : 0.8
-    const lineupZ = narrow ? surface.z - 13.6 : Math.max(surface.z - 15.5, Math.min(surface.z - 12.2, waveZ - 22))
+    const lineupZ = narrow ? surface.z - 11.4 : Math.max(surface.z - 12.8, Math.min(surface.z - 10.4, waveZ - 20))
+    const debriefLift = this.state === 'debrief' ? 2.4 : 0
     const rideBack = narrow ? 8.6 : 7.2
-    const target = new THREE.Vector3(
+    const target = new Vector3(
       riding ? surface.x - Math.sin(this.heading) * rideBack - this.rideDir * 0.8 : surface.x + side,
-      riding ? surface.y + (narrow ? 2.3 : 1.85) : diving ? 5.8 : narrow ? 8.6 : 7.1,
+      (riding ? surface.y + (narrow ? 2.15 : 1.7) : diving ? 4.6 : narrow ? 5.4 : 4.2) + debriefLift,
       riding ? surface.z - Math.cos(this.heading) * rideBack : diving ? surface.z - 7.4 : lineupZ,
     )
     if (incoming && incoming.crestZ < this.z + 4) {
@@ -1293,9 +1395,9 @@ export class SurferGame {
       this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.55
     }
     this.look.lerp(
-      new THREE.Vector3(
+      new Vector3(
         lookX,
-        riding ? surface.y + 0.95 : diving ? surface.y - 0.15 : narrow ? 0.85 : 1.55,
+        riding ? surface.y + 0.95 : diving ? surface.y - 0.15 : narrow ? 1.35 : 2.35,
         lookZ,
       ),
       1 - Math.pow(0.001, dt),
@@ -1307,7 +1409,7 @@ export class SurferGame {
 
   private buildBubbles() {
     for (let i = 0; i < 14; i += 1) {
-      const bubble = new THREE.Mesh(new THREE.SphereGeometry(0.08 + (i % 4) * 0.035, 8, 6), this.bubbleMat)
+      const bubble = new Mesh(new SphereGeometry(0.08 + (i % 4) * 0.035, 8, 6), this.bubbleMat)
       bubble.userData.phase = i * 0.45
       this.bubbles.add(bubble)
     }
@@ -1331,7 +1433,7 @@ export class SurferGame {
   }
 
   private burstBubbles() {
-    const pos = this.spray.geometry.getAttribute('position') as THREE.BufferAttribute
+    const pos = this.spray.geometry.getAttribute('position') as BufferAttribute
     const surface = oceanSurface(this.x, this.z, this.time, this.waves)
     for (let i = 0; i < 220; i += 1) {
       pos.setXYZ(
@@ -1345,12 +1447,12 @@ export class SurferGame {
       this.sprayVel[i * 3 + 2] = (Math.random() - 0.5) * 2.2
     }
     pos.needsUpdate = true
-    ;(this.spray.material as THREE.PointsMaterial).opacity = 0.98
-    ;(this.spray.material as THREE.PointsMaterial).size = 0.16
+    ;(this.spray.material as PointsMaterial).opacity = 0.98
+    ;(this.spray.material as PointsMaterial).size = 0.16
   }
 
   private burstSpray(power: number) {
-    const pos = this.spray.geometry.getAttribute('position') as THREE.BufferAttribute
+    const pos = this.spray.geometry.getAttribute('position') as BufferAttribute
     const surface = oceanSurface(this.x, this.z, this.time, this.waves)
     for (let i = 0; i < 220; i += 1) {
       const rail = (i % 2 === 0 ? -1 : 1) * 0.28
@@ -1365,14 +1467,14 @@ export class SurferGame {
       this.sprayVel[i * 3 + 2] = -Math.sin(this.heading) * rail * 6 * power - 1.2 - Math.random() * 1.6
     }
     pos.needsUpdate = true
-    ;(this.spray.material as THREE.PointsMaterial).opacity = 0.82
-    ;(this.spray.material as THREE.PointsMaterial).size = 0.1
+    ;(this.spray.material as PointsMaterial).opacity = 0.82
+    ;(this.spray.material as PointsMaterial).size = 0.1
   }
 
   private emitRailSpray() {
-    const material = this.spray.material as THREE.PointsMaterial
+    const material = this.spray.material as PointsMaterial
     if (material.opacity < 0.2) material.opacity = 0.5
-    const pos = this.spray.geometry.getAttribute('position') as THREE.BufferAttribute
+    const pos = this.spray.geometry.getAttribute('position') as BufferAttribute
     const surface = oceanSurface(this.x, this.z, this.time, this.waves)
     const i = Math.floor(Math.random() * 220)
     const rail = (Math.random() > 0.5 ? 1 : -1) * 0.3
@@ -1392,7 +1494,7 @@ export class SurferGame {
     const surface = oceanSurface(this.x, this.z, this.time, this.waves)
     const speed = Math.hypot(this.vx, this.vz)
     if (speed > 0.45) {
-      this.wakePts.unshift(new THREE.Vector3(surface.x, surface.y + 0.04, surface.z))
+      this.wakePts.unshift(new Vector3(surface.x, surface.y + 0.04, surface.z))
       if (this.wakePts.length > 28) this.wakePts.pop()
     } else if (this.wakePts.length) {
       this.wakePts.pop()
@@ -1401,26 +1503,27 @@ export class SurferGame {
     for (let i = 0; i < this.wakePts.length - 1; i += 1) {
       const a = this.wakePts[i]
       const b = this.wakePts[i + 1]
-      const dir = new THREE.Vector3().subVectors(b, a)
-      const side = new THREE.Vector3(-dir.z, 0, dir.x).normalize().multiplyScalar(0.16 + i * 0.012)
+      const dir = new Vector3().subVectors(b, a)
+      const side = new Vector3(-dir.z, 0, dir.x).normalize().multiplyScalar(0.16 + i * 0.012)
       positions.push(a.x + side.x, a.y, a.z + side.z, a.x - side.x, a.y, a.z - side.z)
       positions.push(b.x + side.x, b.y, b.z + side.z, b.x - side.x, b.y, b.z - side.z)
     }
     const geo = this.wake.geometry
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+    geo.setAttribute('position', new Float32BufferAttribute(positions, 3))
     const indices: number[] = []
     for (let i = 0; i < Math.max(0, this.wakePts.length - 1); i += 1) {
       const o = i * 4
       indices.push(o, o + 1, o + 2, o + 1, o + 3, o + 2)
     }
     geo.setIndex(indices)
-    ;(this.wake.material as THREE.MeshBasicMaterial).opacity = Math.min(0.34, speed * 0.04)
+    ;(this.wake.material as MeshBasicMaterial).opacity = 0
+    this.wake.visible = false
   }
 
-  private updateSpray(points: THREE.Points, vel: Float32Array, count: number, dt: number, fade: number) {
-    const material = points.material as THREE.PointsMaterial
+  private updateSpray(points: Points, vel: Float32Array, count: number, dt: number, fade: number) {
+    const material = points.material as PointsMaterial
     if (material.opacity <= 0.02) return
-    const pos = points.geometry.getAttribute('position') as THREE.BufferAttribute
+    const pos = points.geometry.getAttribute('position') as BufferAttribute
     for (let i = 0; i < count; i += 1) {
       vel[i * 3 + 1] -= 9 * dt
       pos.setXYZ(i, pos.getX(i) + vel[i * 3] * dt, pos.getY(i) + vel[i * 3 + 1] * dt, pos.getZ(i) + vel[i * 3 + 2] * dt)
@@ -1431,13 +1534,13 @@ export class SurferGame {
 
   private updateLipSpray(dt: number) {
     const wave = this.waves.find((item) => item.active && item.breakT > 0.08)
-    const material = this.lipSpray.material as THREE.PointsMaterial
+    const material = this.lipSpray.material as PointsMaterial
     if (!wave) {
       material.opacity = Math.max(0, material.opacity - dt)
       return
     }
     material.opacity = Math.min(0.42, material.opacity + dt * 1.1)
-    const pos = this.lipSpray.geometry.getAttribute('position') as THREE.BufferAttribute
+    const pos = this.lipSpray.geometry.getAttribute('position') as BufferAttribute
     const peelX =
       wave.kind === 'right'
         ? wave.peakX - 1 + wave.peel * 16
@@ -1448,9 +1551,9 @@ export class SurferGame {
       if (pos.getY(i) < -1 || Math.random() < dt * 1.8) {
         const spread = wave.kind === 'closeout' ? (Math.random() - 0.5) * 40 : (Math.random() - 0.5) * 4.6
         pos.setXYZ(i, peelX + spread, wave.amp * 0.88, wave.crestZ + (Math.random() - 0.5) * 0.8)
-        this.lipVel[i * 3] = (Math.random() - 0.5) * 1.6
-        this.lipVel[i * 3 + 1] = 0.8 + Math.random() * 2.2
-        this.lipVel[i * 3 + 2] = -1.8 - Math.random() * 2.6
+        this.lipVel[i * 3] = 0.6 + (Math.random() - 0.5) * 1.8
+        this.lipVel[i * 3 + 1] = 0.5 + Math.random() * 1.8
+        this.lipVel[i * 3 + 2] = -2.2 - Math.random() * 2.8
       } else {
         this.lipVel[i * 3 + 1] -= 7 * dt
         pos.setXYZ(
@@ -1465,71 +1568,77 @@ export class SurferGame {
   }
 
   private updateLip() {
-    const wave = this.waves.find((item) => item.active && (item.jack > 0.72 || item.breakT > 0.12))
-    const material = this.lip.material as THREE.ShaderMaterial
+    const wave = this.waves.find((item) => item.active && !item.resolved && (item.jack > 0.72 || item.breakT > 0.08))
+    const material = this.lip.material as ShaderMaterial
     material.uniforms.uTime.value = this.time
     material.uniforms.uCameraPos.value.copy(this.camera.position)
-    if (!wave) {
+    if (!wave || this.state === 'debrief' || this.state === 'wipeout') {
       this.lip.visible = false
       return
     }
     this.lip.visible = true
-    const pos = this.lip.geometry.getAttribute('position') as THREE.BufferAttribute
-    const brkAttr = this.lip.geometry.getAttribute('aBreak') as THREE.BufferAttribute
+    const pos = this.lip.geometry.getAttribute('position') as BufferAttribute
+    const uv = this.lip.geometry.getAttribute('uv') as BufferAttribute
+    const brkAttr = this.lip.geometry.getAttribute('aBreak') as BufferAttribute
     const cols = LIP_X + 1
     const rows = LIP_Y + 1
-    const span =
-      wave.kind === 'closeout' ? 34 : wave.kind === 'aframe' ? 16 : 22
+    const span = wave.kind === 'closeout' ? 36 : wave.kind === 'aframe' ? 18 : 24
     const origin =
-      wave.kind === 'right' ? wave.peakX - 4 : wave.kind === 'left' ? wave.peakX + 4 - span : wave.peakX - span * 0.5
-    for (let row = 0; row < rows; row += 1) {
-      const v = row / LIP_Y
-      for (let col = 0; col < cols; col += 1) {
-        const u = col / LIP_X
-        const x = origin + u * span
-        const dx = x - wave.peakX
-        const along = brokenAlong(dx, wave)
-        const jackLip = Math.max(0, wave.jack - 0.5)
-        const localBreak = Math.max(along, jackLip * 0.45)
-        const crestY = oceanSurface(x, wave.crestZ, this.time, this.waves).y
-        const curl = 0.34 + localBreak * 0.8 + wave.breakT * 0.28
-        const theta = v * Math.PI * (0.55 + curl * 0.7)
-        const radius = wave.amp * (0.08 + curl * 0.12)
-        const y = crestY + Math.sin(theta) * radius * 0.62 - (1 - Math.cos(theta)) * radius * 0.7
-        const z = wave.crestZ - Math.sin(theta) * radius * 0.92
-        const index = row * cols + col
-        pos.setXYZ(index, x, y, z)
-        brkAttr.setX(index, Math.max(localBreak, wave.kind === 'closeout' ? wave.breakT * 0.85 : 0) * (0.28 + v * 0.82))
+      wave.kind === 'right' ? wave.peakX - 5 : wave.kind === 'left' ? wave.peakX + 5 - span : wave.peakX - span * 0.5
+    for (let shell = 0; shell < LIP_SHELLS; shell += 1) {
+      const inset = shell === 0 ? 0 : 1
+      for (let row = 0; row < rows; row += 1) {
+        const v = row / LIP_Y
+        for (let col = 0; col < cols; col += 1) {
+          const u = col / LIP_X
+          const x = origin + u * span
+          const dx = x - wave.peakX
+          const along = brokenAlong(dx, wave)
+          const jackLip = Math.max(0, wave.jack - 0.42)
+          const localBreak = Math.max(along, jackLip * 0.55)
+          const crestY = oceanSurface(x, wave.crestZ, this.time, this.waves).y
+          const curl = 0.42 + localBreak * 0.55 + wave.breakT * 0.35
+          const theta = v * Math.PI * (0.55 + curl * 0.62)
+          const radius = wave.amp * (0.07 + curl * 0.09) * (shell === 0 ? 1 : 0.8)
+          const y = crestY + Math.sin(theta) * radius * 0.7 - (1 - Math.cos(theta)) * radius * 0.42 - inset * 0.06
+          const z = wave.crestZ - Math.sin(theta) * radius * 0.92 + inset * 0.05
+          const index = shell * cols * rows + row * cols + col
+          pos.setXYZ(index, x, y, z)
+          uv.setXY(index, u, v)
+          brkAttr.setX(index, Math.max(localBreak, wave.kind === 'closeout' ? wave.breakT * 0.9 : 0) * (0.22 + v * 0.86))
+        }
       }
     }
     pos.needsUpdate = true
+    uv.needsUpdate = true
     brkAttr.needsUpdate = true
     this.writeLipNormals(pos, cols, rows)
   }
 
-  private writeLipNormals(pos: THREE.BufferAttribute, cols: number, rows: number) {
-    const normals = this.lip.geometry.getAttribute('normal') as THREE.BufferAttribute
-    for (let row = 0; row < rows; row += 1) {
-      for (let col = 0; col < cols; col += 1) {
-        const i = row * cols + col
-        const left = pos.getX(Math.max(0, col - 1) + row * cols)
-        const right = pos.getX(Math.min(cols - 1, col + 1) + row * cols)
-        const up = Math.min(rows - 1, row + 1) * cols + col
-        const prev = Math.max(0, row - 1) * cols + col
-        const tx = right - left
-        const ty = pos.getY(row * cols + Math.min(cols - 1, col + 1)) - pos.getY(row * cols + Math.max(0, col - 1))
-        const tz = pos.getZ(row * cols + Math.min(cols - 1, col + 1)) - pos.getZ(row * cols + Math.max(0, col - 1))
-        const bx = pos.getX(up) - pos.getX(prev)
-        const by = pos.getY(up) - pos.getY(prev)
-        const bz = pos.getZ(up) - pos.getZ(prev)
-        let nx = ty * bz - tz * by
-        let ny = tz * bx - tx * bz
-        let nz = tx * by - ty * bx
-        const len = Math.hypot(nx, ny, nz) || 1
-        nx /= len
-        ny /= len
-        nz /= len
-        normals.setXYZ(i, nx, ny, nz)
+  private writeLipNormals(pos: BufferAttribute, cols: number, rows: number) {
+    const normals = this.lip.geometry.getAttribute('normal') as BufferAttribute
+    for (let shell = 0; shell < LIP_SHELLS; shell += 1) {
+      const base = shell * cols * rows
+      for (let row = 0; row < rows; row += 1) {
+        for (let col = 0; col < cols; col += 1) {
+          const i = base + row * cols + col
+          const left = base + row * cols + Math.max(0, col - 1)
+          const right = base + row * cols + Math.min(cols - 1, col + 1)
+          const up = base + Math.min(rows - 1, row + 1) * cols + col
+          const prev = base + Math.max(0, row - 1) * cols + col
+          const tx = pos.getX(right) - pos.getX(left)
+          const ty = pos.getY(right) - pos.getY(left)
+          const tz = pos.getZ(right) - pos.getZ(left)
+          const bx = pos.getX(up) - pos.getX(prev)
+          const by = pos.getY(up) - pos.getY(prev)
+          const bz = pos.getZ(up) - pos.getZ(prev)
+          let nx = ty * bz - tz * by
+          let ny = tz * bx - tx * bz
+          let nz = tx * by - ty * bx
+          const len = Math.hypot(nx, ny, nz) || 1
+          const sign = shell === 0 ? 1 : -1
+          normals.setXYZ(i, (nx / len) * sign, (ny / len) * sign, (nz / len) * sign)
+        }
       }
     }
     normals.needsUpdate = true

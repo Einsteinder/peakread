@@ -24,6 +24,7 @@ export const copy = {
   startDaily: { en: 'Paddle out', zh: '下水抓浪' },
   startFree: { en: 'Free surf', zh: '自由下水' },
   back: { en: 'Back', zh: '返回' },
+  menu: { en: 'Menu', zh: '菜单' },
   wave: { en: 'Set', zh: '浪组' },
   flow: { en: 'Flow', zh: '流畅' },
   stamina: { en: 'Stamina', zh: '体能' },

@@ -248,7 +248,35 @@ button { font: inherit; cursor: pointer; }
   touch-action: none;
 }
 
-.meters { display: grid; gap: 6px; margin-top: 10px; }
+.meters {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+}
+.meters.is-live { opacity: 1; }
+
+.status-line {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(7, 20, 24, 0.38);
+  color: rgba(243, 246, 242, 0.9);
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+}
+
+.hud-menu { position: relative; }
+.hud-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  display: grid;
+  gap: 6px;
+  min-width: 132px;
+}
+.menu-toggle { min-width: 64px; }
 
 .stamina-bar i.ready {
   background: linear-gradient(90deg, #7eb8b0, #d7f3ee);
@@ -265,12 +293,12 @@ button { font: inherit; cursor: pointer; }
 
 .hud-top { align-items: flex-start; }
 .hud-stats, .hud-toggles { flex-wrap: wrap; }
-.hud-stats span, .stamina span {
-  background: var(--panel);
+.stamina span {
+  background: rgba(7, 20, 24, 0.42);
   border: 1px solid var(--line);
   border-radius: 999px;
-  padding: 8px 10px;
-  font-size: 0.86rem;
+  padding: 6px 8px;
+  font-size: 0.78rem;
 }
 
 .stamina {
@@ -328,6 +356,12 @@ button { font: inherit; cursor: pointer; }
   font-size: 0.9rem;
   text-align: center;
   width: min(560px, calc(100% - 24px));
+  opacity: 0;
+}
+.hint-fade { animation: hint-fade 4.4s ease forwards; }
+@keyframes hint-fade {
+  0%, 68% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 .desktop-hint { display: block; }
@@ -342,7 +376,7 @@ button { font: inherit; cursor: pointer; }
 
 @media (max-width: 720px) {
   .control-hint {
-    top: calc(214px + env(safe-area-inset-top));
+    top: calc(118px + env(safe-area-inset-top));
     bottom: auto;
     font-size: 0.78rem;
     width: min(340px, calc(100% - 28px));
