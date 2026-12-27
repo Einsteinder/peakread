@@ -129,10 +129,10 @@ function rockMaps() {
         const n = fbm(x * 0.05, y * 0.05)
         const crack = Math.abs(fbm(x * 0.12, y * 0.12) - 0.5)
         const i = (y * size + x) * 4
-        const shade = 62 + n * 48 - crack * 30
-        image.data[i] = shade + 8
-        image.data[i + 1] = shade + 10
-        image.data[i + 2] = shade + 6
+        const shade = 118 + n * 52 - crack * 28
+        image.data[i] = shade + 16
+        image.data[i + 1] = shade + 8
+        image.data[i + 2] = shade - 4
         image.data[i + 3] = 255
       }
     }
@@ -143,10 +143,12 @@ function rockMaps() {
 }
 
 function coastHeight(x: number, z: number) {
-  const inland = MathUtils.clamp((-z - 12) / 56, 0, 1)
-  const dune = fbm(x * 0.04, z * 0.045) * 2.4 + fbm(x * 0.12, z * 0.1) * 0.7
-  const cliff = Math.max(0, -z - 48) * 0.05
-  return -2.05 + inland * 0.85 + dune * inland * 0.95 + cliff
+  const shore = MathUtils.clamp((-z - 6) / 10, 0, 1)
+  const inland = MathUtils.clamp((-z - 14) / 48, 0, 1)
+  const dune = fbm(x * 0.028, z * 0.034) * 4.6 + fbm(x * 0.09, z * 0.08) * 1.3
+  const ripple = Math.sin(x * 0.42 + z * 0.18) * 0.08 * shore
+  const cliff = Math.max(0, -z - 46) * 0.07
+  return -1.35 + shore * 1.55 + inland * 1.1 + dune * inland * 0.9 + ripple + cliff
 }
 
 function headland(x: number, z: number, radius: number, height: number) {
@@ -171,7 +173,14 @@ function headland(x: number, z: number, radius: number, height: number) {
   geo.computeVertexNormals()
   const mesh = new Mesh(
     geo,
-    new MeshStandardMaterial({ vertexColors: true, color: 0x6d6254, roughness: 0.92, metalness: 0.03, envMapIntensity: 0.35 }),
+    new MeshStandardMaterial({
+      map: rockMaps(),
+      vertexColors: true,
+      color: 0x9a8d7c,
+      roughness: 0.88,
+      metalness: 0.03,
+      envMapIntensity: 0.42,
+    }),
   )
   mesh.position.set(x, -0.6, z)
   mesh.castShadow = true
@@ -198,7 +207,7 @@ function sculptRock(radius: number, seed: number) {
 export function buildCoast(): Group {
   const coast = new Group()
   const maps = sandMaps()
-  const sandGeo = new PlaneGeometry(280, 86, 110, 42)
+  const sandGeo = new PlaneGeometry(280, 86, 72, 28)
   sandGeo.rotateX(-Math.PI / 2)
   const sandPos = sandGeo.getAttribute('position') as BufferAttribute
   const colors = new Float32Array(sandPos.count * 3)
@@ -207,11 +216,11 @@ export function buildCoast(): Group {
     const z = sandPos.getZ(i) - 44
     const y = coastHeight(x, z)
     sandPos.setXYZ(i, x, y, z)
-    const wet = MathUtils.clamp((z + 18) / 14, 0, 1)
-    const rockMix = MathUtils.clamp((coastHeight(x, z) - 1.2) / 6, 0, 1)
-    colors[i * 3] = MathUtils.lerp(0.62 - wet * 0.16, 0.34, rockMix)
-    colors[i * 3 + 1] = MathUtils.lerp(0.52 - wet * 0.14, 0.36, rockMix)
-    colors[i * 3 + 2] = MathUtils.lerp(0.36 - wet * 0.08, 0.32, rockMix)
+    const wet = MathUtils.clamp((z + 16) / 12, 0, 1)
+    const rockMix = MathUtils.clamp((coastHeight(x, z) - 1.6) / 5.5, 0, 1)
+    colors[i * 3] = MathUtils.lerp(0.78 - wet * 0.28, 0.42, rockMix)
+    colors[i * 3 + 1] = MathUtils.lerp(0.66 - wet * 0.24, 0.4, rockMix)
+    colors[i * 3 + 2] = MathUtils.lerp(0.46 - wet * 0.16, 0.34, rockMix)
   }
   sandGeo.setAttribute('color', new BufferAttribute(colors, 3))
   sandGeo.computeVertexNormals()
@@ -222,9 +231,9 @@ export function buildCoast(): Group {
       normalMap: maps.normal,
       roughnessMap: maps.rough,
       vertexColors: true,
-      roughness: 0.92,
+      roughness: 0.84,
       metalness: 0.02,
-      envMapIntensity: 0.55,
+      envMapIntensity: 0.62,
     }),
   )
   sand.receiveShadow = true
@@ -241,9 +250,8 @@ export function buildCoast(): Group {
     }),
   )
   wet.rotation.x = -Math.PI / 2
-  wet.position.set(0, -2.4, -14)
+  wet.position.set(0, coastHeight(0, -9.4) + 0.03, -9.4)
   wet.receiveShadow = true
-  wet.visible = false
   coast.add(wet)
   coast.add(headland(-118, -22, 34, 18))
   coast.add(headland(-132, 8, 28, 14))
@@ -252,21 +260,23 @@ export function buildCoast(): Group {
 
   const rockMat = new MeshStandardMaterial({
     map: rockMaps(),
-    color: 0x8a8478,
+    color: 0xd2c2aa,
     roughness: 0.86,
     metalness: 0.04,
     envMapIntensity: 0.45,
   })
   const placements: Array<[number, number, number, number]> = [
-    [-54, 1.1, 4, 2.4],
-    [-58, 1.6, 9, 3.1],
-    [-51, 0.8, 14, 1.8],
-    [-62, 2.2, 18, 3.6],
-    [-70, 3.4, 28, 4.4],
-    [-78, 4.6, 22, 5.2],
-    [64, 1.4, 16, 2.8],
-    [72, 2.6, 26, 4.1],
-    [84, 3.8, 34, 5.0],
+    [-28, 0.7, -11, 1.7],
+    [-34, 1.1, -16, 2.3],
+    [-42, 1.4, -8, 2.8],
+    [-54, 1.8, -14, 3.2],
+    [-62, 2.4, -20, 3.8],
+    [-74, 3.2, -12, 4.6],
+    [26, 0.8, -12, 1.9],
+    [36, 1.3, -18, 2.6],
+    [48, 1.9, -10, 3.4],
+    [62, 2.8, -16, 4.2],
+    [78, 3.6, -22, 5.0],
   ]
   placements.forEach(([x, y, z, r], index) => {
     const mesh = new Mesh(sculptRock(r, index * 1.7), rockMat)
@@ -282,9 +292,9 @@ export function buildCoast(): Group {
   const pebbles = new InstancedMesh(pebbleGeo, pebbleMat, 180)
   const dummy = new Object3D()
   for (let i = 0; i < 180; i += 1) {
-    const x = (hash(i, 2.2) - 0.5) * 150
-    const z = -10 - hash(i, 7.1) * 16
-    dummy.position.set(x, -1.05 + hash(i, 3.3) * 0.12, z)
+    const x = (hash(i, 2.2) - 0.5) * 120
+    const z = -8 - hash(i, 7.1) * 14
+    dummy.position.set(x, coastHeight(x, z) + 0.05, z)
     dummy.rotation.set(hash(i, 1.1) * 2, hash(i, 4.4) * 3, hash(i, 5.5))
     const s = 0.45 + hash(i, 8.8) * 1.3
     dummy.scale.set(s, s * 0.55, s * 0.9)

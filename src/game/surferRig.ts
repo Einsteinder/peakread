@@ -175,13 +175,13 @@ export function buildSurferRig(): SurferRig {
   spine.add(chest)
   const neck = mesh(new CylinderGeometry(0.036, 0.044, 0.08, 8), skin, 0, 0.48, 0.03)
   spine.add(neck)
-  const head = mesh(new SphereGeometry(0.108, 16, 12), skin, 0, 0.6, 0.04)
-  head.scale.set(0.9, 1.08, 1.02)
+  const head = mesh(new SphereGeometry(0.092, 16, 12), skin, 0, 0.58, 0.04)
+  head.scale.set(0.88, 1.05, 1.0)
   spine.add(head)
   const jaw = mesh(new SphereGeometry(0.07, 10, 8), skin, 0, 0.54, 0.1)
   jaw.scale.set(0.9, 0.55, 0.7)
   spine.add(jaw)
-  const hairCap = mesh(new SphereGeometry(0.112, 12, 10), hair, 0, 0.65, 0.02)
+  const hairCap = mesh(new SphereGeometry(0.096, 12, 10), hair, 0, 0.63, 0.02)
   hairCap.scale.set(1, 0.62, 1.02)
   spine.add(hairCap)
 
@@ -228,28 +228,34 @@ export function buildSurferRig(): SurferRig {
   root.add(stand)
   root.scale.setScalar(1.62)
 
+  const shoulderL = mesh(new SphereGeometry(0.055, 10, 8), suit, -0.2, 0.34, 0.01)
+  const shoulderR = mesh(new SphereGeometry(0.055, 10, 8), suit, 0.2, 0.34, 0.01)
+  spine.add(shoulderL, shoulderR)
+  const collar = mesh(new CylinderGeometry(0.05, 0.058, 0.04, 10), suit, 0, 0.44, 0.02)
+  spine.add(collar)
+
   const pose = (state: SurferPose) => {
-    const crouch = state.riding ? 0.78 + state.pumping * 0.4 + Math.abs(state.carve) * 0.22 : 0
-    hips.position.y = 0.52 - crouch * 0.2
-    hips.rotation.z = state.carve * 0.18
-    hips.rotation.y = state.carve * 0.12
-    spine.rotation.x = 0.28 + crouch * 0.22
-    spine.rotation.z = -state.carve * 0.16
-    spine.rotation.y = state.carve * 0.2
+    const crouch = state.riding ? 1.05 + state.pumping * 0.35 + Math.abs(state.carve) * 0.28 : 0
+    hips.position.y = 0.46 - crouch * 0.16
+    hips.rotation.z = state.carve * 0.22
+    hips.rotation.y = state.carve * 0.16
+    spine.rotation.x = 0.42 + crouch * 0.18
+    spine.rotation.z = -state.carve * 0.2
+    spine.rotation.y = state.carve * 0.24
 
-    legs[0].rotation.x = 0.55 + crouch * 0.35
-    legs[1].rotation.x = -0.95 - crouch * 0.25
-    legs[2].rotation.x = 0.42 + crouch * 0.28
-    legs[3].rotation.x = -0.82 - crouch * 0.22
-    legs[0].rotation.z = 0.18 + state.carve * 0.08
-    legs[2].rotation.z = -0.16 + state.carve * 0.08
+    legs[0].rotation.x = 0.82 + crouch * 0.28
+    legs[1].rotation.x = -1.28 - crouch * 0.18
+    legs[2].rotation.x = 0.7 + crouch * 0.22
+    legs[3].rotation.x = -1.12 - crouch * 0.16
+    legs[0].rotation.z = 0.22 + state.carve * 0.1
+    legs[2].rotation.z = -0.2 + state.carve * 0.1
 
-    rideArms[0].rotation.z = 0.85 + state.carve * 0.25
-    rideArms[0].rotation.x = -0.35 - crouch * 0.15
-    rideArms[1].rotation.x = -0.55
-    rideArms[2].rotation.z = -0.95 + state.carve * 0.2
-    rideArms[2].rotation.x = -0.2 - crouch * 0.1
-    rideArms[3].rotation.x = -0.4
+    rideArms[0].rotation.z = 0.62 + state.carve * 0.28
+    rideArms[0].rotation.x = -0.55 - crouch * 0.12
+    rideArms[1].rotation.x = -0.72
+    rideArms[2].rotation.z = -0.7 + state.carve * 0.22
+    rideArms[2].rotation.x = -0.42 - crouch * 0.1
+    rideArms[3].rotation.x = -0.58
 
     if (state.diving) {
       prone.rotation.x = 0.35

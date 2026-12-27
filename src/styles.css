@@ -372,6 +372,7 @@ button { font: inherit; cursor: pointer; }
   .stick { display: block; }
   .touch-hint { display: block; }
   .desktop-hint { display: none; }
+  .action-cluster { display: grid; }
 }
 
 @media (max-width: 720px) {
@@ -528,10 +529,14 @@ button { font: inherit; cursor: pointer; }
   .home-grid { grid-template-columns: 1fr 1fr; }
 }
 
+@media (min-width: 861px) {
+  .action-cluster { display: none; }
+}
+
 @media (min-width: 861px) and (pointer: fine) {
   .stick, .touch-hint { display: none; }
   .desktop-hint { display: block; }
-  .control-hint { bottom: calc(108px + env(safe-area-inset-bottom)); }
+  .control-hint { bottom: calc(28px + env(safe-area-inset-bottom)); }
   .action-btn { min-width: 92px; min-height: 52px; }
   .action-btn span { display: block; }
   .end-free { bottom: calc(118px + env(safe-area-inset-bottom)); }

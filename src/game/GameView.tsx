@@ -185,7 +185,7 @@ export function GameView({
         )}
       </div>
 
-      <div
+      {debrief ? null : <div
         className="stick"
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId)
@@ -205,9 +205,9 @@ export function GameView({
         }}
       >
         <i style={{ transform: `translate(${stick.x * 28}px, ${-stick.y * 28}px)` }} />
-      </div>
+      </div>}
 
-      <div className={`action-cluster ${riding ? 'is-riding' : 'is-lineup'}`}>
+      {debrief ? null : <div className={`action-cluster ${riding ? 'is-riding' : 'is-lineup'}`}>
         {riding ? (
           <>
             <button
@@ -280,7 +280,7 @@ export function GameView({
             </button>
           </>
         )}
-      </div>
+      </div>}
     </div>
   )
 }

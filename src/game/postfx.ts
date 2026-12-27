@@ -20,6 +20,7 @@ export type PostFx = {
   setSize: (width: number, height: number, pixelRatio: number) => void
   setSun: (uv: Vector2, amount: number) => void
   setTime: (time: number) => void
+  setQuality: (high: boolean) => void
   dispose: () => void
 }
 
@@ -32,7 +33,7 @@ export function createPostFx(
   const composer = new EffectComposer(renderer)
   composer.addPass(new RenderPass(scene, camera))
 
-  const bloom = new UnrealBloomPass(new Vector2(1, 1), mobile ? 0.12 : 0.16, 0.48, mobile ? 0.92 : 0.88)
+  const bloom = new UnrealBloomPass(new Vector2(1, 1), mobile ? 0.18 : 0.24, 0.42, mobile ? 0.86 : 0.8)
   composer.addPass(bloom)
 
   const smaa = new SMAAPass()
@@ -68,6 +69,10 @@ export function createPostFx(
     },
     setTime(time) {
       grade.uniforms.uTime.value = time
+    },
+    setQuality(high) {
+      bloom.enabled = high
+      smaa.enabled = high
     },
     dispose() {
       composer.dispose()
