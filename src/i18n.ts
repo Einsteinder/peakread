@@ -116,12 +116,12 @@ export function waveTakeaway(lang: Lang, kind: WaveKind, outcome: WaveOutcome): 
   }
   if (kind === 'left') {
     return lang === 'zh'
-      ? '浪峰偏右立起，左边留下打开的浪肩。起乘后向左顺浪走壁。'
-      : 'The peak jacked on the right and left a long open shoulder to the left.'
+      ? '从排队区看出去，浪峰在画面左侧立起，右侧留下打开的浪肩。起乘后顺着这条浪肩走。'
+      : 'From the lineup the peak jacked on the left and the shoulder opened to the right. After the drop, trim that open face.'
   }
   return lang === 'zh'
-    ? '浪峰偏左立起，右边留下打开的浪肩。起乘后向右顺浪走壁。'
-    : 'The peak jacked on the left and left a long open shoulder to the right.'
+    ? '从排队区看出去，浪峰在画面右侧立起，左侧留下打开的浪肩。起乘后顺着这条浪肩走。'
+    : 'From the lineup the peak jacked on the right and the shoulder opened to the left. After the drop, trim that open face.'
 }
 
 export function outcomeLabel(lang: Lang, outcome: WaveOutcome): string {

@@ -68,7 +68,7 @@ export function GameView({
     } catch {
       game?.dispose()
       gameRef.current = null
-      setGlError(true)
+      queueMicrotask(() => setGlError(true))
     }
     return () => {
       game?.dispose()

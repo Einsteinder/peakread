@@ -202,25 +202,27 @@ export default function App() {
               <strong>{result.wipeouts}</strong>
             </div>
           </div>
-          <section className="wave-log">
-            <h2>{copy.waveLog[lang]}</h2>
-            <ol>
-              {result.logs.map((log, index) => (
-                <li key={`${log.kind}-${index}`} className="wave-log-card">
-                  <div className="wave-log-top">
-                    <strong>
-                      {copy.wave[lang]} {index + 1} · {waveKindLabel(lang, log.kind)}
-                    </strong>
-                    <span className={`badge badge-${log.outcome}`}>{outcomeLabel(lang, log.outcome)}</span>
-                  </div>
-                  <p>
-                    {copy.flow[lang]} +{log.flow}
-                  </p>
-                  <p>{waveTakeaway(lang, log.kind, log.outcome)}</p>
-                </li>
-              ))}
-            </ol>
-          </section>
+          {result.logs.length ? (
+            <section className="wave-log">
+              <h2>{copy.waveLog[lang]}</h2>
+              <ol>
+                {result.logs.map((log, index) => (
+                  <li key={`${log.kind}-${index}`} className="wave-log-card">
+                    <div className="wave-log-top">
+                      <strong>
+                        {copy.wave[lang]} {index + 1} · {waveKindLabel(lang, log.kind)}
+                      </strong>
+                      <span className={`badge badge-${log.outcome}`}>{outcomeLabel(lang, log.outcome)}</span>
+                    </div>
+                    <p>
+                      {copy.flow[lang]} +{log.flow}
+                    </p>
+                    <p>{waveTakeaway(lang, log.kind, log.outcome)}</p>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          ) : null}
           <button type="button" className="primary-btn" onClick={() => void copyShare()}>
             {copied ? copy.copied[lang] : copy.copyResult[lang]}
           </button>

@@ -117,39 +117,85 @@ export function waveHeight(x: number, z: number, wave: LiveWave): number {
 }
 
 export function chopHeight(x: number, z: number, time: number): number {
-  let height = 0
+  return chopDisp(x, z, time).y
+}
+
+/** Gerstner chop, including the same XZ shift the water shader applies. */
+export function chopDisp(x: number, z: number, time: number): { x: number; y: number; z: number } {
+  let dx = 0
+  let dy = 0
+  let dz = 0
   for (const wave of GERSTNER) {
     const len = Math.hypot(wave.dx, wave.dz) || 1
-    const dx = wave.dx / len
-    const dz = wave.dz / len
+    const dirX = wave.dx / len
+    const dirZ = wave.dz / len
     const k = (Math.PI * 2) / wave.wavelength
     const amp = wave.steep / k
-    const phase = k * (dx * x + dz * z - Math.sqrt(9.8 / k) * wave.speed * time)
-    height += amp * Math.sin(phase)
+    const phase = k * (dirX * x + dirZ * z - Math.sqrt(9.8 / k) * wave.speed * time)
+    const c = Math.cos(phase)
+    dx += dirX * amp * c * 0.55
+    dz += dirZ * amp * c * 0.55
+    dy += amp * Math.sin(phase)
   }
-  return height
+  return { x: dx, y: dy, z: dz }
+}
+
+/** Face push and pitching-lip shift. Must stay in lockstep with waterVertex. */
+export function waveSurfaceShift(x: number, z: number, wave: LiveWave): { y: number; z: number } {
+  const dz = z - wave.crestZ
+  const dx = x - wave.peakX
+  const env = envelope(dx, wave.kind)
+  const closeout = wave.kind === 'closeout'
+  const faceMask = dz < 0 ? Math.exp(-(dz * dz) / 14) : 0
+  const zPush = wave.jack * env * faceMask * (closeout ? 0.18 : 0.38)
+  const lip = Math.max(wave.breakT * 0.4, Math.max(0, wave.jack - 0.55) * 0.7) * env * Math.exp(-(dz * dz) / 0.55)
+  const zLip = lip * (closeout ? 0.42 : 0.78)
+  return { y: lip * 0.16, z: zPush - zLip }
 }
 
 export function oceanHeight(x: number, z: number, time: number, waves: LiveWave[]): number {
-  let height = chopHeight(x, z, time)
+  return oceanSurface(x, z, time, waves).y
+}
+
+/** Visible water point for a rest xz, matching the shader displacement. */
+export function oceanSurface(
+  x: number,
+  z: number,
+  time: number,
+  waves: LiveWave[],
+): { x: number; y: number; z: number } {
+  const chop = chopDisp(x, z, time)
+  let px = x + chop.x
+  let pz = z + chop.z
+  let y = chop.y
   for (const wave of waves) {
     if (!wave.active) continue
-    height += waveHeight(x, z, wave)
+    y += waveHeight(px, pz, wave)
+    const shift = waveSurfaceShift(px, pz, wave)
+    y += shift.y
+    pz += shift.z
   }
-  return height
+  return { x: px, y, z: pz }
 }
 
 export function oceanNormal(x: number, z: number, time: number, waves: LiveWave[]): { x: number; y: number; z: number } {
   const e = 0.32
-  const hL = oceanHeight(x - e, z, time, waves)
-  const hR = oceanHeight(x + e, z, time, waves)
-  const hD = oceanHeight(x, z - e, time, waves)
-  const hU = oceanHeight(x, z + e, time, waves)
-  const nx = hL - hR
-  const nz = hD - hU
-  const ny = e * 2
+  const left = oceanSurface(x - e, z, time, waves)
+  const right = oceanSurface(x + e, z, time, waves)
+  const down = oceanSurface(x, z - e, time, waves)
+  const up = oceanSurface(x, z + e, time, waves)
+  const tx = right.x - left.x
+  const ty = right.y - left.y
+  const tz = right.z - left.z
+  const bx = up.x - down.x
+  const by = up.y - down.y
+  const bz = up.z - down.z
+  const nx = ty * bz - tz * by
+  const ny = tz * bx - tx * bz
+  const nz = tx * by - ty * bx
   const len = Math.hypot(nx, ny, nz) || 1
-  return { x: nx / len, y: ny / len, z: nz / len }
+  const sign = ny < 0 ? -1 : 1
+  return { x: (nx / len) * sign, y: (ny / len) * sign, z: (nz / len) * sign }
 }
 
 export function oceanFoam(x: number, z: number, waves: LiveWave[]): number {
