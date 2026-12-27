@@ -59,7 +59,7 @@ button { font: inherit; cursor: pointer; }
     linear-gradient(180deg, #3d7f96 0%, #1a4d5c 42%, #071418 100%);
 }
 
-.home-hero,
+.home-ocean,
 .home-veil {
   position: absolute;
   inset: 0;
@@ -67,14 +67,13 @@ button { font: inherit; cursor: pointer; }
   height: 100%;
 }
 
-.home-hero {
-  object-fit: cover;
-  object-position: center 42%;
+.home-ocean {
+  display: block;
 }
 
 .home-veil {
   background:
-    linear-gradient(180deg, rgba(7, 20, 24, 0.28), rgba(7, 20, 24, 0.62) 55%, rgba(7, 20, 24, 0.82)),
+    linear-gradient(180deg, rgba(7, 20, 24, 0.04), rgba(7, 20, 24, 0.16) 48%, rgba(7, 20, 24, 0.38)),
     radial-gradient(900px 420px at 20% 0%, rgba(226, 161, 90, 0.12), transparent 50%);
 }
 
@@ -183,7 +182,7 @@ button { font: inherit; cursor: pointer; }
 }
 
 .glass {
-  background: rgba(8, 28, 34, 0.52);
+  background: rgba(8, 28, 34, 0.62);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
 }
@@ -259,12 +258,12 @@ button { font: inherit; cursor: pointer; }
 
 .status-line {
   margin: 0;
-  padding: 6px 10px;
+  padding: 5px 10px;
   border-radius: 999px;
-  background: rgba(7, 20, 24, 0.38);
-  color: rgba(243, 246, 242, 0.9);
-  font-size: 0.82rem;
-  letter-spacing: 0.02em;
+  background: rgba(7, 20, 24, 0.28);
+  color: rgba(243, 246, 242, 0.88);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
 }
 
 .hud-menu { position: relative; }
@@ -358,9 +357,9 @@ button { font: inherit; cursor: pointer; }
   width: min(560px, calc(100% - 24px));
   opacity: 0;
 }
-.hint-fade { animation: hint-fade 4.4s ease forwards; }
+.hint-fade { animation: hint-fade 2.4s ease forwards; }
 @keyframes hint-fade {
-  0%, 68% { opacity: 1; }
+  0%, 28% { opacity: 0.78; }
   100% { opacity: 0; }
 }
 
@@ -530,13 +529,19 @@ button { font: inherit; cursor: pointer; }
 }
 
 @media (min-width: 861px) {
+  .status-line {
+    position: absolute;
+    left: 50%;
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+  }
   .action-cluster { display: none; }
 }
 
 @media (min-width: 861px) and (pointer: fine) {
   .stick, .touch-hint { display: none; }
   .desktop-hint { display: block; }
-  .control-hint { bottom: calc(28px + env(safe-area-inset-bottom)); }
+  .control-hint { bottom: calc(52px + env(safe-area-inset-bottom)); }
   .action-btn { min-width: 92px; min-height: 52px; }
   .action-btn span { display: block; }
   .end-free { bottom: calc(118px + env(safe-area-inset-bottom)); }

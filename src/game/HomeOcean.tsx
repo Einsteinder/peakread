@@ -1,0 +1,194 @@
+import { useEffect, useRef } from 'react'
+import {
+  BackSide,
+  DirectionalLight,
+  FogExp2,
+  HemisphereLight,
+  Mesh,
+  NoToneMapping,
+  PCFShadowMap,
+  PMREMGenerator,
+  PerspectiveCamera,
+  SRGBColorSpace,
+  Scene,
+  ShaderMaterial,
+  SphereGeometry,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from 'three'
+import { buildCoast } from './coast'
+import { makeOceanGeometry } from './oceanMesh'
+import { createPostFx } from './postfx'
+import { skyFragment, skyVertex, waterFragment, waterVertex } from './shaders'
+import { KIND_INDEX, LINEUP_Z, jackAtCrest, makeWave, stepWave, type LiveWave } from './waves'
+
+const SUN_DIR = new Vector3(0.46, 0.28, 0.84).normalize()
+
+export function HomeOcean() {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const context =
+      canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' }) ??
+      canvas.getContext('webgl', { antialias: true, powerPreference: 'high-performance' })
+    if (!context) return
+
+    const renderer = new WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, window.innerWidth < 760 ? 1 : 1.1))
+    renderer.outputColorSpace = SRGBColorSpace
+    renderer.toneMapping = NoToneMapping
+    renderer.toneMappingExposure = 1.12
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = PCFShadowMap
+
+    const scene = new Scene()
+    scene.fog = new FogExp2(0xa8bcc2, 0.00115)
+    scene.add(new HemisphereLight(0xf4e6cc, 0x1c3330, 0.22))
+    const sun = new DirectionalLight(0xffe0b0, 3.45)
+    sun.position.copy(SUN_DIR).multiplyScalar(78)
+    sun.castShadow = true
+    sun.shadow.mapSize.set(1024, 1024)
+    sun.shadow.camera.near = 4
+    sun.shadow.camera.far = 140
+    sun.shadow.camera.left = -36
+    sun.shadow.camera.right = 36
+    sun.shadow.camera.top = 36
+    sun.shadow.camera.bottom = -36
+    scene.add(sun)
+    scene.add(sun.target)
+
+    const camera = new PerspectiveCamera(46, 1, 0.1, 420)
+    camera.position.set(1.8, 3.8, LINEUP_Z - 10.5)
+    camera.lookAt(-1.2, 2.1, LINEUP_Z + 14)
+
+    const sky = new Mesh(
+      new SphereGeometry(280, 40, 24),
+      new ShaderMaterial({
+        side: BackSide,
+        depthWrite: false,
+        uniforms: { uSunDir: { value: SUN_DIR.clone() } },
+        vertexShader: skyVertex,
+        fragmentShader: skyFragment,
+      }),
+    )
+    scene.add(sky)
+
+    const pmrem = new PMREMGenerator(renderer)
+    const envScene = new Scene()
+    const envSky = sky.clone()
+    envSky.material = (sky.material as ShaderMaterial).clone()
+    envSky.geometry = sky.geometry.clone()
+    envScene.add(envSky)
+    const envTarget = pmrem.fromScene(envScene, 0.02)
+    scene.environment = envTarget.texture
+    envSky.geometry.dispose()
+    ;(envSky.material as ShaderMaterial).dispose()
+    pmrem.dispose()
+
+    const mobile = window.innerWidth < 760
+    const water = new Mesh(
+      makeOceanGeometry(mobile ? 80 : 120, mobile ? 96 : 140),
+      new ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uCount: { value: 1 },
+          uPeakX: { value: [0, 0, 0, 0] },
+          uCrestZ: { value: [0, 0, 0, 0] },
+          uAmp: { value: [0, 0, 0, 0] },
+          uKind: { value: [0, 0, 0, 0] },
+          uJack: { value: [0, 0, 0, 0] },
+          uBreak: { value: [0, 0, 0, 0] },
+          uPeel: { value: [0, 0, 0, 0] },
+          uSunDir: { value: SUN_DIR.clone() },
+          uCameraPos: { value: new Vector3() },
+          uSurfer: { value: new Vector2() },
+          uHeading: { value: 0 },
+          uSpeed: { value: 0 },
+          uStroke: { value: 0 },
+          uCoach: { value: 0 },
+          uCoachX: { value: 0 },
+          uCoachZ: { value: 0 },
+          uCoachPeel: { value: 1 },
+          uCoachKind: { value: 0 },
+        },
+        vertexShader: waterVertex,
+        fragmentShader: waterFragment,
+      }),
+    )
+    scene.add(water)
+    const coast = buildCoast()
+    scene.add(coast)
+
+    const post = createPostFx(renderer, scene, camera, mobile)
+    const wave: LiveWave = makeWave('right', -4.2)
+    wave.amp = 4.5
+    wave.crestZ = 36
+
+    const resize = () => {
+      const width = canvas.clientWidth || window.innerWidth
+      const height = canvas.clientHeight || window.innerHeight
+      renderer.setSize(width, height, false)
+      camera.aspect = width / Math.max(1, height)
+      camera.updateProjectionMatrix()
+      post.setSize(width, height, renderer.getPixelRatio())
+    }
+    resize()
+    window.addEventListener('resize', resize)
+
+    let raf = 0
+    let last = performance.now()
+    let time = 0
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000)
+      last = now
+      time += dt
+      stepWave(wave, dt)
+      if (wave.crestZ < 8) {
+        wave.crestZ = 58
+        wave.breakT = 0
+        wave.peel = 0
+        wave.jack = jackAtCrest(wave.crestZ)
+      }
+      const material = water.material as ShaderMaterial
+      material.uniforms.uTime.value = time
+      material.uniforms.uPeakX.value[0] = wave.peakX
+      material.uniforms.uCrestZ.value[0] = wave.crestZ
+      material.uniforms.uAmp.value[0] = wave.amp
+      material.uniforms.uKind.value[0] = KIND_INDEX[wave.kind]
+      material.uniforms.uJack.value[0] = wave.jack
+      material.uniforms.uBreak.value[0] = wave.breakT
+      material.uniforms.uPeel.value[0] = wave.peel
+      material.uniforms.uCameraPos.value.copy(camera.position)
+      sky.position.copy(camera.position)
+      sun.target.position.set(0, 0, wave.crestZ)
+      sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 64)
+      const sunWorld = camera.position.clone().addScaledVector(SUN_DIR, 180).project(camera)
+      post.setSun(new Vector2(sunWorld.x * 0.5 + 0.5, sunWorld.y * 0.5 + 0.5), 1)
+      post.setTime(time)
+      post.composer.render()
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+
+    return () => {
+      cancelAnimationFrame(raf)
+      window.removeEventListener('resize', resize)
+      post.dispose()
+      envTarget.dispose()
+      renderer.dispose()
+      water.geometry.dispose()
+      ;(water.material as ShaderMaterial).dispose()
+      sky.geometry.dispose()
+      ;(sky.material as ShaderMaterial).dispose()
+      coast.traverse((child) => {
+        const mesh = child as Mesh
+        mesh.geometry?.dispose()
+      })
+    }
+  }, [])
+
+  return <canvas ref={canvasRef} className="home-ocean" />
+}

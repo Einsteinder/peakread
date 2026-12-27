@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { GameView } from './game/GameView'
+import { HomeOcean } from './game/HomeOcean'
 import type { SessionResult } from './game/SurferGame'
 import { copy, outcomeLabel, rankTitle, waveKindLabel, waveTakeaway, type Lang } from './i18n'
 
@@ -121,7 +122,7 @@ export default function App() {
     <div className={`app-shell ${screen === 'home' ? 'home-shell' : ''}`}>
       {screen === 'home' ? (
         <div className="home-backdrop" aria-hidden="true">
-          <img className="home-hero" src="/hero-ocean.jpg" alt="" />
+          <HomeOcean />
           <div className="home-veil" />
         </div>
       ) : null}

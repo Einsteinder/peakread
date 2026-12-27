@@ -12,6 +12,8 @@ import {
   MeshStandardMaterial,
   Object3D,
   Shape,
+  Vector3,
+  ShapeGeometry,
   SphereGeometry,
 } from 'three'
 
@@ -32,6 +34,7 @@ export type SurferRig = {
   arms: Object3D[]
   board: Mesh
   pose: (pose: SurferPose) => void
+  plantFeet: () => void
 }
 
 function mesh(geo: BufferGeometry, mat: Material, x = 0, y = 0, z = 0) {
@@ -43,7 +46,7 @@ function mesh(geo: BufferGeometry, mat: Material, x = 0, y = 0, z = 0) {
 }
 
 function limb(radius: number, length: number, mat: Material) {
-  return mesh(new CapsuleGeometry(radius, length, 6, 10), mat)
+  return mesh(new CapsuleGeometry(radius, length, 8, 12), mat)
 }
 
 export function buildSurferRig(): SurferRig {
@@ -52,173 +55,199 @@ export function buildSurferRig(): SurferRig {
   const stand = new Group()
   const arms: Object3D[] = []
 
-  const deck = new MeshStandardMaterial({ color: 0xf3e6cc, roughness: 0.28, metalness: 0.05, envMapIntensity: 0.7 })
-  const rail = new MeshStandardMaterial({ color: 0xd7c09a, roughness: 0.38, metalness: 0.04 })
-  const pad = new MeshStandardMaterial({ color: 0x17282e, roughness: 0.82 })
-  const finMat = new MeshStandardMaterial({ color: 0x10262c, roughness: 0.32, metalness: 0.12 })
-  const skin = new MeshStandardMaterial({ color: 0xc48962, roughness: 0.48, metalness: 0.02, envMapIntensity: 0.4 })
-  const suit = new MeshStandardMaterial({ color: 0x16343c, roughness: 0.62, metalness: 0.04, envMapIntensity: 0.35 })
-  const hair = new MeshStandardMaterial({ color: 0x1c120c, roughness: 0.74 })
+  const deck = new MeshStandardMaterial({ color: 0xf3ead6, roughness: 0.18, metalness: 0.05, envMapIntensity: 0.95 })
+  const rail = new MeshStandardMaterial({ color: 0xc4ae86, roughness: 0.3, metalness: 0.06, envMapIntensity: 0.75 })
+  const pad = new MeshStandardMaterial({ color: 0x121c20, roughness: 0.82, envMapIntensity: 0.22 })
+  const finMat = new MeshStandardMaterial({ color: 0x0d2228, roughness: 0.24, metalness: 0.16, envMapIntensity: 0.6 })
+  const skin = new MeshStandardMaterial({ color: 0xc9956e, roughness: 0.46, metalness: 0.02, envMapIntensity: 0.48 })
+  const suit = new MeshStandardMaterial({ color: 0x101c22, roughness: 0.4, metalness: 0.1, envMapIntensity: 0.58 })
+  const suitDark = new MeshStandardMaterial({ color: 0x0a1418, roughness: 0.46, metalness: 0.08, envMapIntensity: 0.4 })
+  const hair = new MeshStandardMaterial({ color: 0x1a120c, roughness: 0.72, envMapIntensity: 0.18 })
+  const eye = new MeshStandardMaterial({ color: 0x1c1612, roughness: 0.28, metalness: 0.04, envMapIntensity: 0.4 })
 
   const boardShape = new Shape()
-  boardShape.moveTo(0, 1.38)
-  boardShape.bezierCurveTo(0.14, 1.26, 0.29, 0.82, 0.32, 0.18)
-  boardShape.bezierCurveTo(0.325, -0.42, 0.24, -0.98, 0.12, -1.24)
-  boardShape.quadraticCurveTo(0, -1.38, -0.12, -1.24)
-  boardShape.bezierCurveTo(-0.24, -0.98, -0.325, -0.42, -0.32, 0.18)
-  boardShape.bezierCurveTo(-0.29, 0.82, -0.14, 1.26, 0, 1.38)
+  boardShape.moveTo(0, 1.08)
+  boardShape.bezierCurveTo(0.12, 0.98, 0.24, 0.64, 0.26, 0.14)
+  boardShape.bezierCurveTo(0.265, -0.34, 0.2, -0.78, 0.1, -0.98)
+  boardShape.quadraticCurveTo(0, -1.1, -0.1, -0.98)
+  boardShape.bezierCurveTo(-0.2, -0.78, -0.265, -0.34, -0.26, 0.14)
+  boardShape.bezierCurveTo(-0.24, 0.64, -0.12, 0.98, 0, 1.08)
   const boardGeo = new ExtrudeGeometry(boardShape, {
-    depth: 0.05,
+    depth: 0.046,
     bevelEnabled: true,
-    bevelThickness: 0.022,
-    bevelSize: 0.02,
+    bevelThickness: 0.02,
+    bevelSize: 0.018,
     bevelSegments: 5,
-    curveSegments: 20,
+    curveSegments: 22,
   })
   boardGeo.rotateX(-Math.PI / 2)
   const pos = boardGeo.getAttribute('position') as BufferAttribute
   for (let i = 0; i < pos.count; i += 1) {
     const z = pos.getZ(i)
-    const rocker = z * z * 0.048 + Math.max(0, z - 0.72) * 0.05
+    const rocker = z * z * 0.055 + Math.max(0, z - 0.58) * 0.06
     pos.setY(i, pos.getY(i) + rocker)
   }
   boardGeo.computeVertexNormals()
   const board = new Mesh(boardGeo, deck)
-  board.position.y = 0.03
+  board.position.y = 0.028
   board.castShadow = true
   board.receiveShadow = true
   root.add(board)
 
   const railMesh = new Mesh(boardGeo.clone(), rail)
-  railMesh.scale.set(1.03, 0.36, 1.014)
-  railMesh.position.y = 0.008
+  railMesh.scale.set(1.03, 0.4, 1.012)
+  railMesh.position.y = 0.002
   railMesh.castShadow = true
   root.add(railMesh)
 
-  root.add(mesh(new BoxGeometry(0.28, 0.012, 0.48), pad, 0, 0.11, -0.42))
+  const deckGeo = new ShapeGeometry(boardShape.clone(), 28)
+  deckGeo.rotateX(-Math.PI / 2)
+  const deckPos = deckGeo.getAttribute('position') as BufferAttribute
+  for (let i = 0; i < deckPos.count; i += 1) {
+    const z = deckPos.getZ(i)
+    deckPos.setY(i, z * z * 0.055 + Math.max(0, z - 0.58) * 0.06)
+  }
+  deckGeo.computeVertexNormals()
+  const deckMesh = new Mesh(deckGeo, deck)
+  deckMesh.position.y = 0.078
+  deckMesh.castShadow = true
+  deckMesh.receiveShadow = true
+  root.add(deckMesh)
+  root.add(mesh(new BoxGeometry(0.016, 0.005, 1.92), rail, 0, 0.084, 0.02))
+  root.add(mesh(new BoxGeometry(0.24, 0.01, 0.42), pad, 0, 0.096, -0.34))
 
   for (const [x, z, s] of [
-    [0, -0.98, 1],
-    [-0.12, -0.82, 0.84],
-    [0.12, -0.82, 0.84],
+    [0, -0.78, 1],
+    [-0.1, -0.64, 0.84],
+    [0.1, -0.64, 0.84],
   ] as const) {
-    const fin = mesh(new ConeGeometry(0.03 * s, 0.2 * s, 7), finMat, x, -0.06, z)
+    const fin = mesh(new ConeGeometry(0.026 * s, 0.17 * s, 7), finMat, x, -0.05, z)
     fin.rotation.x = Math.PI
-    fin.scale.z = 1.4
+    fin.scale.z = 1.35
     root.add(fin)
   }
 
-  const proneHips = mesh(new SphereGeometry(0.13, 14, 10), suit, 0, 0.2, -0.08)
-  proneHips.scale.set(1.15, 0.7, 0.9)
+  const proneHips = mesh(new SphereGeometry(0.12, 16, 12), suit, 0, 0.2, -0.06)
+  proneHips.scale.set(1.18, 0.68, 0.92)
   prone.add(proneHips)
-  const proneTorso = limb(0.13, 0.42, suit)
+  const proneTorso = limb(0.125, 0.4, suit)
   proneTorso.rotation.x = Math.PI / 2
-  proneTorso.position.set(0, 0.22, 0.16)
+  proneTorso.position.set(0, 0.22, 0.18)
   prone.add(proneTorso)
-  const proneChest = mesh(new SphereGeometry(0.145, 14, 10), suit, 0, 0.23, 0.34)
-  proneChest.scale.set(1.2, 0.7, 0.85)
+  const proneChest = mesh(new SphereGeometry(0.14, 16, 12), suit, 0, 0.23, 0.36)
+  proneChest.scale.set(1.22, 0.68, 0.82)
   prone.add(proneChest)
-  const proneNeck = mesh(new CylinderGeometry(0.038, 0.046, 0.07, 8), skin, 0, 0.26, 0.52)
-  proneNeck.rotation.x = 1.15
+  const proneNeck = mesh(new CylinderGeometry(0.036, 0.044, 0.08, 10), skin, 0, 0.27, 0.54)
+  proneNeck.rotation.x = 1.12
   prone.add(proneNeck)
-  const proneHead = mesh(new SphereGeometry(0.11, 16, 12), skin, 0, 0.28, 0.66)
-  proneHead.scale.set(0.92, 1.05, 1.08)
+  const proneHead = mesh(new SphereGeometry(0.1, 18, 14), skin, 0, 0.3, 0.68)
+  proneHead.scale.set(0.9, 1.08, 1.05)
   prone.add(proneHead)
-  const proneHair = mesh(new SphereGeometry(0.114, 12, 10), hair, 0, 0.33, 0.64)
-  proneHair.scale.set(1, 0.62, 1.02)
+  prone.add(mesh(new SphereGeometry(0.016, 8, 6), eye, -0.032, 0.315, 0.76))
+  prone.add(mesh(new SphereGeometry(0.016, 8, 6), eye, 0.032, 0.315, 0.76))
+  const proneHair = mesh(new SphereGeometry(0.104, 14, 10), hair, 0, 0.35, 0.66)
+  proneHair.scale.set(1, 0.58, 1.02)
   prone.add(proneHair)
 
   for (const side of [-1, 1]) {
     const arm = new Group()
-    const upper = limb(0.038, 0.2, skin)
+    const upper = limb(0.036, 0.2, skin)
     upper.position.y = -0.12
     arm.add(upper)
-    const forearm = limb(0.032, 0.18, skin)
+    const forearm = limb(0.03, 0.18, skin)
     forearm.position.set(0, -0.32, 0.02)
     arm.add(forearm)
-    const hand = mesh(new SphereGeometry(0.034, 8, 6), skin, 0, -0.46, 0.03)
-    hand.scale.set(0.8, 1.1, 0.7)
+    const hand = mesh(new SphereGeometry(0.032, 10, 8), skin, 0, -0.46, 0.03)
+    hand.scale.set(0.72, 1.15, 0.62)
     arm.add(hand)
-    arm.position.set(side * 0.2, 0.22, 0.28)
-    arm.rotation.z = side * 1.05
+    arm.position.set(side * 0.17, 0.2, 0.34)
+    arm.rotation.x = 0.92
+    arm.rotation.z = side * 0.38
     prone.add(arm)
     arms.push(arm)
 
-    const thigh = limb(0.05, 0.2, suit)
+    const thigh = limb(0.048, 0.22, suit)
     thigh.rotation.x = Math.PI / 2
-    thigh.position.set(side * 0.07, 0.16, -0.4)
+    thigh.position.set(side * 0.07, 0.16, -0.38)
     prone.add(thigh)
-    const shin = limb(0.04, 0.18, suit)
+    const shin = limb(0.038, 0.2, suit)
     shin.rotation.x = Math.PI / 2
-    shin.position.set(side * 0.08, 0.15, -0.66)
+    shin.position.set(side * 0.075, 0.15, -0.64)
     prone.add(shin)
-    const foot = mesh(new BoxGeometry(0.06, 0.03, 0.14), suit, side * 0.08, 0.14, -0.82)
-    prone.add(foot)
+    prone.add(mesh(new BoxGeometry(0.055, 0.026, 0.15), suit, side * 0.075, 0.14, -0.8))
   }
   root.add(prone)
 
   const hips = new Group()
-  hips.position.set(0, 0.52, 0.02)
+  hips.position.set(0, 0.78, 0.02)
   stand.add(hips)
-  const pelvis = mesh(new SphereGeometry(0.13, 14, 10), suit)
-  pelvis.scale.set(1.2, 0.7, 0.82)
+  const pelvis = mesh(new SphereGeometry(0.125, 16, 12), suit)
+  pelvis.scale.set(1.22, 0.68, 0.8)
   hips.add(pelvis)
 
   const spine = new Group()
   spine.position.set(0, 0.08, 0)
   hips.add(spine)
-  const torso = limb(0.125, 0.28, suit)
+  const torso = limb(0.112, 0.28, suit)
   torso.position.y = 0.2
   spine.add(torso)
-  const chest = mesh(new SphereGeometry(0.15, 14, 10), suit, 0, 0.34, 0.02)
-  chest.scale.set(1.35, 0.72, 0.78)
+  const chest = mesh(new SphereGeometry(0.138, 16, 12), suit, 0, 0.34, 0.02)
+  chest.scale.set(1.3, 0.76, 0.72)
+  spine.add(mesh(new BoxGeometry(0.15, 0.22, 0.018), suitDark, 0, 0.22, 0.12))
   spine.add(chest)
-  const neck = mesh(new CylinderGeometry(0.036, 0.044, 0.08, 8), skin, 0, 0.48, 0.03)
-  spine.add(neck)
-  const head = mesh(new SphereGeometry(0.092, 16, 12), skin, 0, 0.58, 0.04)
-  head.scale.set(0.88, 1.05, 1.0)
+  spine.add(mesh(new SphereGeometry(0.052, 10, 8), suit, -0.2, 0.34, 0.01))
+  spine.add(mesh(new SphereGeometry(0.052, 10, 8), suit, 0.2, 0.34, 0.01))
+  spine.add(mesh(new CylinderGeometry(0.046, 0.054, 0.04, 12), suit, 0, 0.44, 0.02))
+  spine.add(mesh(new CylinderGeometry(0.034, 0.042, 0.08, 10), skin, 0, 0.49, 0.03))
+  const head = mesh(new SphereGeometry(0.09, 18, 14), skin, 0, 0.6, 0.035)
+  head.scale.set(0.88, 1.08, 0.98)
   spine.add(head)
-  const jaw = mesh(new SphereGeometry(0.07, 10, 8), skin, 0, 0.54, 0.1)
-  jaw.scale.set(0.9, 0.55, 0.7)
+  const jaw = mesh(new SphereGeometry(0.066, 12, 8), skin, 0, 0.555, 0.09)
+  jaw.scale.set(0.88, 0.52, 0.68)
   spine.add(jaw)
-  const hairCap = mesh(new SphereGeometry(0.096, 12, 10), hair, 0, 0.63, 0.02)
-  hairCap.scale.set(1, 0.62, 1.02)
+  spine.add(mesh(new SphereGeometry(0.014, 8, 6), eye, -0.03, 0.615, 0.11))
+  spine.add(mesh(new SphereGeometry(0.014, 8, 6), eye, 0.03, 0.615, 0.11))
+  const hairCap = mesh(new SphereGeometry(0.094, 14, 10), hair, 0, 0.65, 0.015)
+  hairCap.scale.set(1, 0.58, 1.02)
   spine.add(hairCap)
 
   const legs: Group[] = []
+  const feet: Mesh[] = []
   const rideArms: Group[] = []
+  const footPoint = new Vector3()
   for (const side of [-1, 1]) {
     const leg = new Group()
-    leg.position.set(side * 0.1, -0.02, side * 0.02)
+    leg.position.set(side * 0.1, -0.02, side * 0.015)
     hips.add(leg)
-    const thigh = limb(0.055, 0.18, suit)
-    thigh.position.y = -0.14
+    const thigh = limb(0.05, 0.24, suit)
+    thigh.position.y = -0.16
     leg.add(thigh)
     const shin = new Group()
-    shin.position.y = -0.3
+    shin.position.y = -0.36
     leg.add(shin)
-    const calf = limb(0.042, 0.16, suit)
-    calf.position.y = -0.12
+    const calf = limb(0.038, 0.22, suitDark)
+    calf.position.y = -0.14
     shin.add(calf)
-    const foot = mesh(new BoxGeometry(0.07, 0.028, 0.16), suit, 0, -0.24, 0.03)
+    const foot = mesh(new BoxGeometry(0.062, 0.024, 0.18), skin, 0, -0.28, 0.04)
     shin.add(foot)
+    feet.push(foot)
     legs.push(leg)
     legs.push(shin)
 
     const arm = new Group()
     arm.position.set(side * 0.22, 0.36, 0.02)
     spine.add(arm)
-    const upper = limb(0.036, 0.16, skin)
+    const upper = limb(0.034, 0.18, skin)
     upper.position.y = -0.12
     arm.add(upper)
     const forearm = new Group()
-    forearm.position.y = -0.26
+    forearm.position.y = -0.28
     arm.add(forearm)
-    const lower = limb(0.03, 0.15, skin)
+    const lower = limb(0.028, 0.16, skin)
     lower.position.y = -0.1
     forearm.add(lower)
-    const hand = mesh(new SphereGeometry(0.03, 8, 6), skin, 0, -0.22, 0.02)
-    hand.scale.set(0.75, 1.15, 0.65)
+    const hand = mesh(new SphereGeometry(0.028, 10, 8), skin, 0, -0.22, 0.02)
+    hand.scale.set(0.7, 1.2, 0.58)
     forearm.add(hand)
     rideArms.push(arm)
     rideArms.push(forearm)
@@ -226,46 +255,58 @@ export function buildSurferRig(): SurferRig {
 
   stand.visible = false
   root.add(stand)
-  root.scale.setScalar(1.62)
-
-  const shoulderL = mesh(new SphereGeometry(0.055, 10, 8), suit, -0.2, 0.34, 0.01)
-  const shoulderR = mesh(new SphereGeometry(0.055, 10, 8), suit, 0.2, 0.34, 0.01)
-  spine.add(shoulderL, shoulderR)
-  const collar = mesh(new CylinderGeometry(0.05, 0.058, 0.04, 10), suit, 0, 0.44, 0.02)
-  spine.add(collar)
 
   const pose = (state: SurferPose) => {
-    const crouch = state.riding ? 1.05 + state.pumping * 0.35 + Math.abs(state.carve) * 0.28 : 0
-    hips.position.y = 0.46 - crouch * 0.16
-    hips.rotation.z = state.carve * 0.22
-    hips.rotation.y = state.carve * 0.16
-    spine.rotation.x = 0.42 + crouch * 0.18
-    spine.rotation.z = -state.carve * 0.2
+    const crouch = state.riding ? 0.48 + state.pumping * 0.16 + Math.abs(state.carve) * 0.12 : 0
+    hips.position.y = 0.78 - crouch * 0.16
+    hips.rotation.z = state.carve * 0.26
+    hips.rotation.y = state.carve * 0.18
+    spine.rotation.x = 0.42 + crouch * 0.2
+    spine.rotation.z = -state.carve * 0.22
     spine.rotation.y = state.carve * 0.24
 
-    legs[0].rotation.x = 0.82 + crouch * 0.28
-    legs[1].rotation.x = -1.28 - crouch * 0.18
-    legs[2].rotation.x = 0.7 + crouch * 0.22
-    legs[3].rotation.x = -1.12 - crouch * 0.16
-    legs[0].rotation.z = 0.22 + state.carve * 0.1
-    legs[2].rotation.z = -0.2 + state.carve * 0.1
+    legs[0].rotation.x = 0.92 + crouch * 0.28
+    legs[1].rotation.x = -1.48 - crouch * 0.2
+    legs[2].rotation.x = 0.82 + crouch * 0.24
+    legs[3].rotation.x = -1.34 - crouch * 0.18
+    legs[0].rotation.z = 0.22 + state.carve * 0.12
+    legs[2].rotation.z = -0.2 + state.carve * 0.12
 
-    rideArms[0].rotation.z = 0.62 + state.carve * 0.28
-    rideArms[0].rotation.x = -0.55 - crouch * 0.12
-    rideArms[1].rotation.x = -0.72
-    rideArms[2].rotation.z = -0.7 + state.carve * 0.22
-    rideArms[2].rotation.x = -0.42 - crouch * 0.1
-    rideArms[3].rotation.x = -0.58
+    rideArms[0].rotation.z = 0.42 + state.carve * 0.16
+    rideArms[0].rotation.x = -0.55 - crouch * 0.08
+    rideArms[0].rotation.y = 0.18
+    rideArms[1].rotation.x = -0.85
+    rideArms[2].rotation.z = -0.46 + state.carve * 0.12
+    rideArms[2].rotation.x = -0.5 - crouch * 0.06
+    rideArms[2].rotation.y = -0.16
+    rideArms[3].rotation.x = -0.8
 
     if (state.diving) {
-      prone.rotation.x = 0.35
+      prone.rotation.x = 0.38
     } else {
-      prone.rotation.x = 0
+      prone.rotation.x = 0.02
       arms.forEach((arm, index) => {
-        arm.rotation.x = state.stroke * (index === 0 ? 1 : -1)
+        const side = index === 0 ? -1 : 1
+        arm.rotation.x = 0.92 + state.stroke * (index === 0 ? 1 : -1) * 0.62
+        arm.rotation.z = side * 0.36
       })
     }
   }
 
-  return { root, prone, stand, arms, board, pose }
+  const plantFeet = () => {
+    if (!stand.visible) {
+      stand.position.y = 0
+      return
+    }
+    stand.updateWorldMatrix(true, true)
+    let lowest = Infinity
+    for (const foot of feet) {
+      foot.getWorldPosition(footPoint)
+      root.worldToLocal(footPoint)
+      lowest = Math.min(lowest, footPoint.y)
+    }
+    if (Number.isFinite(lowest)) stand.position.y += 0.078 - lowest
+  }
+
+  return { root, prone, stand, arms, board, pose, plantFeet }
 }

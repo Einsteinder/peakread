@@ -39,13 +39,17 @@ export function stepRide(
   let { x, z, vx, vz, heading } = body
 
   const stalling = input.thrust < -0.15
+  const carving = Math.abs(input.strafe) > 0.12
   const slopeScale = stalling ? 0.015 : 1
   // Fall-line speed comes mostly from the shoreward face. Cross-slope stays small so rails stay even.
-  vx += -slope.x * (1.6 + steep * 2.4) * dt * slopeScale
+  // A held rail cancels most of the cross-slope so A and D travel a similar distance.
+  vx += -slope.x * (0.55 + steep * 0.7) * dt * slopeScale * (carving ? 0.22 : 1)
   vz += -slope.z * (5.4 + steep * 10.2) * dt * slopeScale
-  if (!stalling && input.thrust < 0.15) {
-    // A free ride travels with the crest. W trims and S checks that carry.
-    vz += (waveVz - vz) * Math.min(1, dt * 1.8)
+  if (!stalling && Math.abs(input.thrust) < 0.15) {
+    // A free ride stays with the crest and the pocket. W trims ahead, S checks back.
+    const pocketZ = crestZ - 1.35
+    const targetVz = waveVz + Math.max(-1.1, Math.min(1.1, pocketZ - z)) * 2.6
+    vz += (targetVz - vz) * Math.min(1, dt * 5.2)
   }
 
   const drive = Math.hypot(move.x, move.z)
@@ -62,19 +66,23 @@ export function stepRide(
 
   if (stalling) {
     const stall = -input.thrust
-    // Check speed and sit in the pocket. The pocket travels with the crest, so S matches wave speed
-    // instead of freezing in world space or sliding down the face.
+    // Hold the pocket on the moving crest. A takeoff starts just behind the peak, so S
+    // has to pull the board onto the face and then match wave speed instead of sliding off.
     const pocketZ = crestZ - 1.35
-    vz += (waveVz - vz) * Math.min(1, dt * 16 * stall)
-    vz += (pocketZ - z) * 18 * stall * dt
-    if (z < pocketZ - 0.25) vz += 5.5 * stall * dt
+    const err = Math.max(-1.4, Math.min(1.4, pocketZ - z))
+    const targetVz = waveVz + err * 3.4
+    vz += (targetVz - vz) * Math.min(1, dt * 16 * stall)
+    if (z > crestZ - 0.15) vz -= 6.5 * stall * dt
+    vz = Math.max(waveVz - 3.2, Math.min(waveVz + 2.4, vz))
     vx *= Math.max(0, 1 - dt * 4.6 * stall)
   }
 
   if (Math.abs(input.strafe) > 0.12) {
     // screenMove already carries the strafe sign. Multiplying by strafe again sends both rails the same way.
-    vx += move.x * 11.4 * dt
-    vz += move.z * 11.4 * dt
+    // Pull lateral speed onto the rail so the takeoff drift does not make one side stall.
+    const railX = move.x * 5.8
+    vx += (railX - vx) * Math.min(1, dt * 8.4)
+    vz += move.z * 6.4 * dt
   }
 
   const drag = stalling ? 0.22 : 0.38 + (1 - Math.min(1, steep * 1.4)) * 0.32

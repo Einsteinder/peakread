@@ -6,7 +6,6 @@ import {
   WebGLRenderer,
 } from 'three'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js'
@@ -33,7 +32,7 @@ export function createPostFx(
   const composer = new EffectComposer(renderer)
   composer.addPass(new RenderPass(scene, camera))
 
-  const bloom = new UnrealBloomPass(new Vector2(1, 1), mobile ? 0.18 : 0.24, 0.42, mobile ? 0.86 : 0.8)
+  const bloom = new UnrealBloomPass(new Vector2(1, 1), mobile ? 0.12 : 0.16, 0.4, mobile ? 0.9 : 0.86)
   composer.addPass(bloom)
 
   const smaa = new SMAAPass()
@@ -44,15 +43,18 @@ export function createPostFx(
       uniforms: {
         tDiffuse: { value: null },
         uTime: { value: 0 },
+        uExposure: { value: renderer.toneMappingExposure },
         uSunUv: { value: new Vector2(0.72, 0.78) },
         uSunAmount: { value: 1 },
       },
       vertexShader: gradeVertex,
       fragmentShader: gradeFragment,
+      toneMapped: false,
+      depthTest: false,
+      depthWrite: false,
     }),
   )
   composer.addPass(grade)
-  composer.addPass(new OutputPass())
 
   return {
     composer,
@@ -64,11 +66,12 @@ export function createPostFx(
       bloom.setSize(width, height)
     },
     setSun(uv, amount) {
-      grade.uniforms.uSunUv.value.copy(uv)
+      grade.uniforms.uSunUv.value.set(uv.x, uv.y)
       grade.uniforms.uSunAmount.value = amount
     },
     setTime(time) {
       grade.uniforms.uTime.value = time
+      grade.uniforms.uExposure.value = renderer.toneMappingExposure
     },
     setQuality(high) {
       bloom.enabled = high

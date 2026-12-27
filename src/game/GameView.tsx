@@ -143,7 +143,7 @@ export function GameView({
             ) : null}
           </div>
         </div>
-        <div className={`meters ${hud.stamina < 72 || hud.readiness > 8 || hud.takeoffReady || hud.sprinting ? 'is-live' : ''}`}>
+        <div className={`meters ${!debrief && (hud.stamina < 72 || hud.readiness > 8 || hud.takeoffReady || hud.sprinting) ? 'is-live' : ''}`}>
           <div className="stamina">
             <span>{copy.stamina[lang]}</span>
             <div className="stamina-bar">

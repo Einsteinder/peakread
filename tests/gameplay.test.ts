@@ -131,9 +131,26 @@ describe('live-wave S stall', () => {
     }
     const pocket = wave.crestZ - 1.35
     expect(Math.abs(stall.z - pocket)).toBeLessThan(1.15)
-    expect(Math.abs(coast.z - pocket)).toBeGreaterThan(Math.abs(stall.z - pocket) + 1.2)
+    expect(stall.z).toBeLessThan(wave.crestZ - 0.35)
     expect(stall.vz).toBeLessThan(-3.2)
     expect(Math.abs(stall.vz + waveTravelSpeed(wave))).toBeLessThan(1.6)
+    expect(Math.abs(coast.z - pocket)).toBeLessThan(1.35)
+  })
+
+  it('keeps a free ride in the pocket as the live crest travels', () => {
+    const wave = makeWave('right', -6.8)
+    wave.crestZ = 32
+    wave.amp = 4.4
+    wave.jack = jackAtCrest(wave.crestZ)
+    let body = { x: -5.2, z: wave.crestZ - 1.35, vx: 1.4, vz: -6.4, heading: Math.atan2(0.72, -1) }
+    const dt = 1 / 30
+    for (let i = 0; i < 45; i += 1) {
+      stepWave(wave, dt)
+      const slope = oceanNormal(body.x, body.z, i * dt, [wave])
+      body = stepRide(body, { strafe: 0, thrust: 0 }, { x: 0, z: -1 }, slope, wave.crestZ, dt, -waveTravelSpeed(wave))
+    }
+    expect(Math.abs(body.z - (wave.crestZ - 1.35))).toBeLessThan(1.05)
+    expect(body.z).toBeLessThan(wave.crestZ - 0.3)
   })
 
   it('recovers the pocket from a live takeoff just behind the crest', () => {
@@ -143,12 +160,15 @@ describe('live-wave S stall', () => {
     wave.jack = jackAtCrest(wave.crestZ)
     let stall = { x: -6.8, z: wave.crestZ + 0.4, vx: 1.6, vz: -3.2, heading: Math.atan2(0.72, -1) }
     const dt = 1 / 30
-    for (let i = 0; i < 90; i += 1) {
+    for (let i = 0; i < 48; i += 1) {
       stepWave(wave, dt)
       const slope = oceanNormal(stall.x, stall.z, i * dt, [wave])
       stall = stepRide(stall, { strafe: 0, thrust: -1 }, { x: 0, z: -1 }, slope, wave.crestZ, dt, -waveTravelSpeed(wave))
     }
-    expect(Math.abs(stall.z - (wave.crestZ - 1.35))).toBeLessThan(1.2)
+    const pocket = wave.crestZ - 1.35
+    expect(Math.abs(stall.z - pocket)).toBeLessThan(0.85)
+    expect(stall.z).toBeLessThan(wave.crestZ - 0.35)
+    expect(Math.abs(stall.vz - -waveTravelSpeed(wave))).toBeLessThan(1.8)
   })
 })
 
@@ -247,6 +267,31 @@ describe('symmetric rail carve', () => {
     expect(Math.sign(left.x - start.x)).not.toBe(Math.sign(right.x - start.x))
     expect(Math.abs(left.x - start.x)).toBeGreaterThan(0.45)
     expect(Math.abs(right.x - start.x)).toBeGreaterThan(0.45)
+  })
+
+  it('keeps both rails moving on a stepping live wave', () => {
+    const wave = makeWave('right', -6.8)
+    wave.crestZ = 28.2
+    wave.amp = 4.5
+    wave.jack = jackAtCrest(wave.crestZ)
+    const start = { x: -5.2, z: wave.crestZ - 1.35, vx: 1.2, vz: -6.2, heading: Math.atan2(0.72, -1) }
+    let left = { ...start }
+    let right = { ...start }
+    const dt = 1 / 30
+    for (let i = 0; i < 14; i += 1) {
+      stepWave(wave, dt)
+      const leftSlope = oceanNormal(left.x, left.z, i * dt, [wave])
+      const rightSlope = oceanNormal(right.x, right.z, i * dt, [wave])
+      left = stepRide(left, { strafe: -1, thrust: 0 }, { x: 0, z: 1 }, leftSlope, wave.crestZ, dt, -waveTravelSpeed(wave))
+      right = stepRide(right, { strafe: 1, thrust: 0 }, { x: 0, z: 1 }, rightSlope, wave.crestZ, dt, -waveTravelSpeed(wave))
+    }
+    const leftTravel = Math.abs(left.x - start.x)
+    const rightTravel = Math.abs(right.x - start.x)
+    expect(left.x).toBeGreaterThan(start.x + 0.55)
+    expect(right.x).toBeLessThan(start.x - 0.55)
+    expect(Math.abs(leftTravel - rightTravel) / Math.max(leftTravel, rightTravel)).toBeLessThan(0.42)
+    expect(left.z).toBeLessThan(wave.crestZ - 0.2)
+    expect(right.z).toBeLessThan(wave.crestZ - 0.2)
   })
 })
 

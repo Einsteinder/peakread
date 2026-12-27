@@ -34,6 +34,8 @@ export const GERSTNER = [
   { dx: 0.68, dz: 0.73, steep: 0.042, wavelength: 9.2, speed: 1.12 },
   { dx: -0.78, dz: 0.62, steep: 0.024, wavelength: 5.4, speed: 1.32 },
   { dx: 0.34, dz: -0.22, steep: 0.012, wavelength: 3.2, speed: 1.52 },
+  { dx: -0.55, dz: 0.83, steep: 0.016, wavelength: 4.1, speed: 1.4 },
+  { dx: 0.81, dz: 0.58, steep: 0.009, wavelength: 2.4, speed: 1.7 },
 ] as const
 
 export function envelope(dx: number, kind: WaveKind): number {
@@ -54,22 +56,23 @@ export function envelope(dx: number, kind: WaveKind): number {
 
 /** Asymmetric shoaling profile. dz > 0 is the seaward back; dz < 0 is the shoreward face. */
 export function swellProfile(dz: number, jack: number, brk: number, closeout: boolean): number {
-  const faceW = (closeout ? 7.4 : 6.1) - jack * (closeout ? 2.8 : 3.55)
-  const backW = 13.8 - jack * 2.6
+  const faceW = (closeout ? 8.2 : 7.1) - jack * (closeout ? 2.4 : 2.15)
+  const backW = 15.2 - jack * 2.2
   let height = 0
   if (dz < 0) {
-    const t = Math.min(1, -dz / Math.max(1.25, faceW))
-    const power = closeout ? 0.78 - jack * 0.22 : 1.62 - jack * 1.02
-    height = (1 - t) ** Math.max(0.34, power)
-    const trough = -0.24 * jack * Math.exp(-((dz + faceW * 1.08) ** 2) / 7.4)
+    const t = Math.min(1, -dz / Math.max(1.6, faceW))
+    // Jacking steepens the upper face. Power stays above 1 so the wall stays concave, not a plastic mound.
+    const power = closeout ? 1.22 + jack * 0.34 : 1.48 + jack * 0.7
+    height = (1 - t) ** power
+    const trough = -0.28 * jack * Math.exp(-((dz + faceW * 1.12) ** 2) / 8.2)
     height += trough
   } else {
     const t = Math.min(1, dz / backW)
-    height = (1 - t) ** 1.38
+    height = (1 - t) ** 1.22
   }
-  const lip = Math.max(brk * 0.28, Math.max(0, jack - 0.52) * 0.62)
-  height += lip * Math.exp(-(dz * dz) / 0.48) * (closeout ? 0.2 : 0.46)
-  height *= 1 - brk * 0.08
+  const lip = Math.max(brk * 0.22, Math.max(0, jack - 0.58) * 0.48)
+  height += lip * Math.exp(-(dz * dz) / 0.62) * (closeout ? 0.16 : 0.34)
+  height *= 1 - brk * 0.06
   return height
 }
 
@@ -150,10 +153,10 @@ export function waveSurfaceShift(x: number, z: number, wave: LiveWave): { y: num
   const env = envelope(dx, wave.kind)
   const closeout = wave.kind === 'closeout'
   const faceMask = dz < 0 ? Math.exp(-(dz * dz) / 14) : 0
-  const zPush = wave.jack * env * faceMask * (closeout ? 0.18 : 0.38)
-  const lip = Math.max(wave.breakT * 0.4, Math.max(0, wave.jack - 0.55) * 0.7) * env * Math.exp(-(dz * dz) / 0.55)
-  const zLip = lip * (closeout ? 0.42 : 0.78)
-  return { y: lip * 0.16, z: zPush - zLip }
+  const zPush = wave.jack * env * faceMask * (closeout ? 0.16 : 0.32)
+  const lip = Math.max(wave.breakT * 0.28, Math.max(0, wave.jack - 0.62) * 0.42) * env * Math.exp(-(dz * dz) / 0.7)
+  const zLip = lip * (closeout ? 0.22 : 0.34)
+  return { y: lip * 0.1, z: zPush - zLip }
 }
 
 export function oceanHeight(x: number, z: number, time: number, waves: LiveWave[]): number {
