@@ -1,0 +1,5 @@
+CC0 assets from Poly Haven (https://polyhaven.com, https://polyhaven.com/license):
+- env/sky.hdr: kloofendal_48d_partly_cloudy_puresky
+- textures/rock_*: rock_face
+- textures/cliff_*: rock_face_03
+- textures/sand_*: coast_sand_01

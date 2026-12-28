@@ -271,25 +271,31 @@ void main() {
 }
 `
 
+const skyLookup = /* glsl */ `
+uniform sampler2D uSkyMap;
+uniform float uSkyTurn;
+
+vec3 skyColor(vec3 dir) {
+  vec3 d = normalize(vec3(dir.x, max(dir.y, 0.004), dir.z));
+  vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5 - uSkyTurn, asin(d.y) * 0.31830989 + 0.5);
+  // Explicit level: the atan seam would otherwise pick the smallest mip.
+  return min(textureLod(uSkyMap, uv, 0.0).rgb, vec3(14.0));
+}
+`
+
 export const waterFragment = /* glsl */ `
 uniform float uTime;
 uniform vec3 uSunDir;
 uniform vec3 uCameraPos;
-uniform vec2 uSurfer;
-uniform float uHeading;
-uniform float uStroke;
 uniform float uCoach;
 uniform float uCoachX;
 uniform float uCoachZ;
-uniform float uCoachPeel;
-uniform float uCoachKind;
+uniform sampler2D uRipple;
+uniform sampler2D uFoamMap;
 uniform sampler2DShadow uShadowMap;
 uniform mat4 uShadowMatrix;
 uniform float uShadowOn;
 uniform vec2 uShadowMapSize;
-uniform sampler2D uReflect;
-uniform float uReflectOn;
-uniform mat4 uReflectMatrix;
 
 varying vec3 vWorld;
 varying vec3 vNormal;
@@ -301,74 +307,7 @@ varying float vJack;
 varying float vThin;
 varying float vBroken;
 varying float vDepth;
-
-float hash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-
-vec2 hash2(vec2 p) {
-  return vec2(hash(p), hash(p + 19.19));
-}
-
-float noise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  float a = hash(i);
-  float b = hash(i + vec2(1.0, 0.0));
-  float c = hash(i + vec2(0.0, 1.0));
-  float d = hash(i + vec2(1.0, 1.0));
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float fbm(vec2 p) {
-  float v = 0.0;
-  float a = 0.5;
-  for (int i = 0; i < 5; i++) {
-    v += a * noise(p);
-    p = p * 2.13 + vec2(1.7, 9.2);
-    a *= 0.5;
-  }
-  return v;
-}
-
-float voronoi(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  float md = 8.0;
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      vec2 g = vec2(float(x), float(y));
-      vec2 o = hash2(i + g);
-      o = 0.5 + 0.45 * sin(uTime * 0.7 + 6.2831 * o);
-      vec2 r = g + o - f;
-      md = min(md, dot(r, r));
-    }
-  }
-  return sqrt(md);
-}
-
-float rippleHeight(vec2 p) {
-  float h = noise(p) * 0.52;
-  h += noise(p * 2.17 + 3.1) * 0.28;
-  h += noise(p * 4.63 - 1.4) * 0.14;
-  h += noise(p * 9.4 + 6.2) * 0.06;
-  return h;
-}
-
-vec3 rippleNormal(vec3 base, vec2 p) {
-  float e = 0.08;
-  float h = rippleHeight(p);
-  float hx = rippleHeight(p + vec2(e, 0.0));
-  float hz = rippleHeight(p + vec2(0.0, e));
-  vec3 n = normalize(base);
-  vec3 tangent = normalize(cross(abs(n.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0), n));
-  vec3 bitangent = normalize(cross(n, tangent));
-  float steep = smoothstep(0.18, 0.78, n.y);
-  float amp = mix(0.1, 0.42, steep);
-  return normalize(n + (tangent * (h - hx) + bitangent * (h - hz)) * amp);
-}
-
+${skyLookup}
 float sampleSunShadow(vec3 world) {
   if (uShadowOn < 0.5) return 1.0;
   vec4 coord = uShadowMatrix * vec4(world, 1.0);
@@ -382,107 +321,84 @@ float sampleSunShadow(vec3 world) {
       shadow += texture(uShadowMap, vec3(p.xy + vec2(float(x), float(y)) * texel, p.z - 0.0016));
     }
   }
-  return mix(0.08, 1.0, shadow / 9.0);
+  return mix(0.35, 1.0, shadow / 9.0);
 }
 
-float ggx(float ndoth, float rough) {
-  float a = rough * rough;
-  float a2 = a * a;
-  float d = ndoth * ndoth * (a2 - 1.0) + 1.0;
-  return a2 / max(0.0008, 3.14159 * d * d);
+vec2 slopeAt(vec2 p, float scale, vec2 drift) {
+  return texture2D(uRipple, p * scale + drift * uTime).xy * 2.0 - 1.0;
 }
 
 void main() {
-  vec2 flowDir = normalize(vec2(0.18, -0.98));
-  vec2 faceUv = vec2(vWorld.x * 0.42 + vWorld.z * 0.08, vWorld.y * 0.55 + vWorld.z * 0.12);
-  vec2 flowA = vec2(dot(faceUv, vec2(-flowDir.y, flowDir.x)), dot(faceUv, flowDir)) * 0.28 + vec2(uTime * 0.02, -uTime * 0.11);
-  vec2 flowB = vec2(faceUv.x * 0.7, faceUv.y * 0.35) + vec2(-uTime * 0.04, uTime * 0.09);
-  float n1 = noise(flowA * 1.6);
-  float n2 = noise(flowB * 2.8 + 4.0);
-  vec3 N = rippleNormal(normalize(vNormal), flowA * 1.8);
-  N = rippleNormal(N, flowB * 1.4);
-  N = rippleNormal(N, vec2(vWorld.x, vWorld.z) * 0.55 + vec2(uTime * 0.04, -uTime * 0.07));
-  vec3 V = normalize(uCameraPos - vWorld);
+  vec3 toEye = uCameraPos - vWorld;
+  float dist = length(toEye);
+  vec3 V = toEye / max(dist, 0.001);
   vec3 L = normalize(uSunDir);
-  vec3 H = normalize(L + V);
-  float ndotl = max(dot(N, L), 0.0);
+
+  // Swell, wind chop and capillary ripples, each drifting at its own pace.
+  vec2 p = vWorld.xz + vec2(0.0, vWorld.y * 0.9);
+  vec2 slope = slopeAt(p, 0.021, vec2(0.004, -0.013)) * 0.55
+    + slopeAt(p.yx, 0.083, vec2(-0.021, 0.017)) * 0.38
+    + slopeAt(p, 0.31, vec2(0.031, -0.052)) * 0.22;
+  slope *= mix(1.0, 0.35, smoothstep(30.0, 220.0, dist));
+  vec3 base = normalize(vNormal);
+  vec3 N = normalize(base + vec3(-slope.x, 0.0, -slope.y));
+  if (dot(N, V) < 0.04) N = normalize(N + V * (0.04 - dot(N, V)));
+
   float ndotv = max(dot(N, V), 0.0);
-  float ndoth = max(dot(N, H), 0.0);
+  float ndotl = max(dot(N, L), 0.0);
   float fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 5.0);
-  float rough = mix(0.022, 0.16, n1 * 0.65 + n2 * 0.35);
-  float spec = ggx(ndoth, rough) * ndotl * (1.0 - vFoam * 0.75);
-  float glitter = pow(ndoth, 280.0) * smoothstep(0.55, 0.92, n2) * (1.0 - vFoam) * (1.0 - vFace * 0.2) * 0.7;
   float shadow = sampleSunShadow(vWorld);
-
-  vec3 deep = vec3(0.012, 0.045, 0.07);
-  vec3 body = vec3(0.02, 0.14, 0.18);
-  vec3 shelf = vec3(0.035, 0.24, 0.26);
-  float absorb = 1.0 - exp(-vDepth * 0.55);
-  vec3 color = mix(shelf, body, absorb);
-  color = mix(color, deep, smoothstep(0.48, 1.7, absorb));
-  color *= (0.7 + ndotl * 0.62) * mix(0.38, 1.0, shadow);
-
-  float faceAmt = clamp(vFace * 1.15, 0.0, 1.0);
-  float faceLift = smoothstep(0.15, 3.6, vHeight);
-  float wrapFace = max(dot(N, L) * 0.45 + 0.55, 0.0);
-  float faceBack = pow(clamp(dot(-V, L) * 0.55 + 0.2, 0.0, 1.0), 1.15);
-  vec3 faceShade = mix(vec3(0.02, 0.12, 0.16), vec3(0.04, 0.28, 0.3), faceLift);
-  faceShade = mix(faceShade, vec3(0.07, 0.38, 0.36), smoothstep(2.2, 4.8, vHeight) * 0.45);
-  faceShade *= (0.66 + wrapFace * 0.55) * mix(0.4, 1.0, shadow);
-  faceShade += vec3(0.08, 0.32, 0.24) * faceAmt * faceBack * smoothstep(1.0, 3.4, vHeight);
-  faceShade += vec3(0.012, 0.024, 0.024) * n2;
-  color = mix(color, faceShade, faceAmt);
-  float trough = smoothstep(0.35, -0.7, vHeight) * (1.0 - faceAmt);
-  color = mix(color, deep * 1.08, trough * 0.48);
-
-  float backlight = pow(clamp(dot(-V, L) * 0.75 + 0.18, 0.0, 1.0), 1.2);
-  float thin = clamp(vThin * 1.35, 0.0, 1.0);
-  float lipGlow = thin * smoothstep(1.8, 3.8, vHeight);
-  color += vec3(0.03, 0.22, 0.18) * lipGlow * (0.08 + backlight * 0.7);
-  color += vec3(0.16, 0.4, 0.34) * lipGlow * backlight * 0.2;
+  vec3 sun = vec3(1.0, 0.93, 0.82);
 
   vec3 R = reflect(-V, N);
-  vec3 skyReflect = mix(vec3(0.62, 0.72, 0.78), vec3(0.18, 0.38, 0.64), clamp(R.y * 1.5, 0.0, 1.0));
-  skyReflect = mix(skyReflect, vec3(1.0, 0.9, 0.68), pow(max(dot(R, L), 0.0), 28.0));
-  color = mix(color, skyReflect, fresnel * mix(0.42, 0.78, smoothstep(0.2, 0.75, N.y)));
-  if (uReflectOn > 0.5) {
-    vec4 reflClip = uReflectMatrix * vec4(vWorld, 1.0);
-    vec2 reflUv = reflClip.xy / max(reflClip.w, 0.0001) * 0.5 + 0.5;
-    if (reflUv.x > 0.0 && reflUv.x < 1.0 && reflUv.y > 0.0 && reflUv.y < 1.0) {
-      vec3 planar = texture2D(uReflect, reflUv).rgb;
-      color = mix(color, planar, fresnel * 0.28 * smoothstep(0.15, 0.7, N.y));
-    }
-  }
-  color += vec3(1.0, 0.95, 0.8) * spec * 0.85 * shadow;
-  color += vec3(1.0, 0.98, 0.92) * glitter * 0.9 * shadow;
+  R.y = abs(R.y);
+  vec3 reflection = skyColor(R);
 
-  vec2 advect = vWorld.xz + flowDir * uTime * 1.6;
-  float foamNoise = fbm(advect * 2.6 + vec2(uTime * 0.22, -uTime * 0.34));
-  float lace = voronoi(advect * 5.2 - uTime * 0.18);
-  float jacobian = clamp(length(vNormal.xz) * 1.8 + (1.0 - vNormal.y) * 0.8, 0.0, 1.0);
-  float threads = smoothstep(0.16, 0.02, lace) * max(vFoam, vBroken * 0.55);
-  float streak = smoothstep(0.42, 0.78, foamNoise) * vFoam;
-  float foamMask = smoothstep(0.28, 0.74, vFoam + (foamNoise - 0.5) * 0.16 * vFoam);
-  float baseFoam = smoothstep(0.55, 0.05, vHeight) * vFace * 0.35;
-  float foam = clamp(foamMask * 0.7 + threads * 0.28 + streak * 0.22 + vBroken * 0.08 + jacobian * vCrest * 0.18 + baseFoam, 0.0, 1.0);
-  vec3 foamColor = mix(vec3(0.78, 0.84, 0.82), vec3(0.99, 0.995, 0.98), foamNoise);
-  foamColor *= (0.8 + ndotl * 0.26) * mix(0.74, 1.0, shadow);
-  color = mix(color, foamColor, clamp(foam * (0.78 + foamNoise * 0.16), 0.0, 0.97));
+  // Light scattered back out of the water column, then through the thin wall of a standing wave.
+  vec3 scatter = vec3(0.004, 0.040, 0.052) * (0.55 + 0.75 * ndotl * shadow);
+  float thickness = clamp(vThin * 1.4 + vFace * 0.65 + vCrest * 0.35, 0.0, 1.0);
+  float lift = smoothstep(0.2, 3.8, vHeight);
+  float backlight = pow(clamp(dot(V, -vec3(L.x, 0.0, L.z)) * 0.5 + 0.5, 0.0, 1.0), 2.0);
+  scatter += vec3(0.010, 0.215, 0.165) * thickness * lift * (0.3 + 1.1 * backlight) * shadow;
+  scatter += vec3(0.0, 0.030, 0.026) * smoothstep(-0.2, 1.6, vHeight);
+
+  vec3 color = mix(scatter, reflection, fresnel);
+
+  vec3 H = normalize(L + V);
+  float ndoth = max(dot(N, H), 0.0);
+  float rough = mix(0.07, 0.24, smoothstep(10.0, 240.0, dist));
+  float a2 = rough * rough * rough * rough;
+  float d = ndoth * ndoth * (a2 - 1.0) + 1.0;
+  float spec = a2 / max(3.14159 * d * d, 0.0000001);
+  float fh = 0.02 + 0.98 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
+  color += sun * min(spec * fh * ndotl * 5.0, 30.0) * shadow;
+
+  // Foam: dense where the lip has broken, thinning into lace behind it.
+  vec2 drift = vec2(0.0, uTime * 0.9);
+  vec4 wide = texture2D(uFoamMap, (vWorld.xz + drift) * 0.085 + slope * 0.16);
+  vec4 tight = texture2D(uFoamMap, (vWorld.xz + drift * 1.7 + vec2(vWorld.y * 0.6)) * 0.27 - slope * 0.2);
+  float amount = clamp(vFoam * 1.05 + vBroken * vCrest * 0.45 + smoothstep(0.72, 1.0, vCrest) * smoothstep(0.7, 1.0, vJack) * 0.35, 0.0, 1.0);
+  float pattern = clamp(wide.r * 0.25 + wide.g * 0.42 + tight.r * 0.18 + tight.g * 0.3 + tight.b * 0.12, 0.0, 1.0);
+  float foam = smoothstep(1.0 - amount, 1.28 - amount, pattern + amount * 0.3) * smoothstep(0.02, 0.14, amount);
+  // Old foam streaks left on the face and in the shallows.
+  vec4 drawn = texture2D(uFoamMap, vec2(vWorld.x * 0.19 + slope.x * 0.12, (vWorld.y + vWorld.z * 0.3) * 0.028 - uTime * 0.11));
+  float streak = smoothstep(0.62, 0.98, drawn.g) * (0.4 + 0.6 * tight.b) * vFace * 0.22;
+  foam = clamp(foam + streak, 0.0, 1.0);
+  float relief = 0.72 + 0.28 * tight.b;
+  vec3 foamLit = vec3(0.72, 0.77, 0.80) * relief * (skyColor(vec3(0.0, 1.0, 0.0)) * 0.55 + sun * (0.35 + 0.75 * ndotl) * shadow);
+  color = mix(color, foamLit, foam * 0.96);
 
   if (uCoach > 0.5) {
     float glow = exp(-pow(vWorld.x - uCoachX, 2.0) / 6.4) * exp(-pow(vWorld.z - uCoachZ, 2.0) / 5.2);
-    color += vec3(0.98, 0.82, 0.42) * glow * 0.08;
+    color += vec3(0.95, 0.66, 0.2) * glow * 0.07;
   }
 
-  float distCam = length(uCameraPos - vWorld);
-  float heightFog = exp(-max(vWorld.y, 0.0) * 0.038);
-  float fog = (1.0 - exp(-max(0.0, distCam - 72.0) * 0.0026)) * (0.22 + 0.78 * heightFog);
-  vec3 horizon = vec3(0.58, 0.7, 0.78);
-  float sunFog = pow(max(dot(normalize(vWorld - uCameraPos), normalize(uSunDir)), 0.0), 6.0);
-  horizon = mix(horizon, vec3(0.88, 0.8, 0.64), sunFog * 0.28);
-  float far = smoothstep(140.0, 260.0, distCam);
-  color = mix(color, horizon, clamp(max(fog, far * 0.62), 0.0, 0.82));
+  vec3 haze = skyColor(vec3(-V.x, 0.015, -V.z));
+  float fog = 1.0 - exp(-max(0.0, dist - 55.0) * 0.0046);
+  color = mix(color, haze, clamp(fog, 0.0, 0.92));
   gl_FragColor = vec4(color, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `
 
@@ -495,58 +411,12 @@ void main() {
 `
 
 export const skyFragment = /* glsl */ `
-uniform vec3 uSunDir;
 varying vec3 vP;
-
-float hash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-
-float noise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  float a = hash(i);
-  float b = hash(i + vec2(1.0, 0.0));
-  float c = hash(i + vec2(0.0, 1.0));
-  float d = hash(i + vec2(1.0, 1.0));
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float fbm(vec2 p) {
-  float v = 0.0;
-  float a = 0.5;
-  for (int i = 0; i < 5; i++) {
-    v += a * noise(p);
-    p *= 2.07;
-    a *= 0.5;
-  }
-  return v;
-}
-
+${skyLookup}
 void main() {
-  vec3 dir = normalize(vP);
-  float h = dir.y;
-  vec3 zenith = vec3(0.08, 0.28, 0.62);
-  vec3 mid = vec3(0.32, 0.54, 0.78);
-  vec3 horizon = vec3(0.62, 0.74, 0.8);
-  vec3 col = mix(horizon, mid, smoothstep(-0.02, 0.2, h));
-  col = mix(col, zenith, smoothstep(0.14, 0.86, h));
-  vec3 sunDir = normalize(uSunDir);
-  float mu = max(dot(dir, sunDir), 0.0);
-  float disk = smoothstep(0.99935, 0.9999, mu);
-  float glow = pow(mu, 18.0);
-  float halo = pow(mu, 3.4);
-  col += vec3(1.0, 0.95, 0.78) * disk * 8.4;
-  col += vec3(1.0, 0.86, 0.54) * glow * 1.05;
-  col += vec3(1.0, 0.8, 0.5) * halo * 0.28;
-  float cloud = fbm(dir.xz / max(0.12, dir.y + 0.18) * 2.1);
-  float cloudMask = smoothstep(0.5, 0.76, cloud) * smoothstep(0.03, 0.24, h) * smoothstep(0.7, 0.28, h);
-  col = mix(col, vec3(0.94, 0.92, 0.86), cloudMask * 0.34);
-  float haze = smoothstep(0.12, -0.08, h);
-  col = mix(col, horizon, haze * 0.72);
-  col = min(col, vec3(4.0));
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(skyColor(normalize(vP)), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `
 
@@ -570,12 +440,7 @@ float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
-vec3 rrtAndOdtFit(vec3 v) {
-  vec3 a = v * (v + 0.0245786) - 0.000090537;
-  vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
-  return a / b;
-}
-
+// Same ACES fit as the renderer's tone mapping, so both render paths match.
 vec3 aces(vec3 color) {
   const mat3 inputMat = mat3(
     vec3(0.59719, 0.07600, 0.02840),
@@ -587,35 +452,21 @@ vec3 aces(vec3 color) {
     vec3(-0.53108, 1.10813, -0.07276),
     vec3(-0.07367, -0.00605, 1.07602)
   );
-  color *= uExposure / 0.78;
-  color = inputMat * color;
-  color = rrtAndOdtFit(color);
-  color = outputMat * color;
-  return clamp(color, 0.0, 1.0);
+  color = inputMat * (color * uExposure / 0.6);
+  vec3 a = color * (color + 0.0245786) - 0.000090537;
+  vec3 b = color * (0.983729 * color + 0.4329510) + 0.238081;
+  return clamp(outputMat * (a / b), 0.0, 1.0);
 }
 
 void main() {
   vec3 color = aces(texture2D(tDiffuse, vUv).rgb);
   vec2 sunDelta = vUv - uSunUv;
-  float sunDist = length(sunDelta * vec2(1.0, 1.35));
-  float glare = exp(-sunDist * 6.4) * uSunAmount;
-  float streak = exp(-abs(sunDelta.y) * 24.0) * exp(-abs(sunDelta.x) * 3.1) * uSunAmount;
-  color += vec3(1.0, 0.86, 0.6) * (glare * 0.12 + streak * 0.04);
-
-  color = clamp(color * vec3(1.04, 1.0, 0.94), 0.0, 1.0);
-  vec3 contrasted = color * color * (3.0 - 2.0 * color);
-  color = mix(color, contrasted, 0.16);
-  float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-  color = mix(vec3(luma), color, 1.08);
-  color = pow(clamp(color, 0.0, 1.0), vec3(0.96));
+  color += vec3(1.0, 0.86, 0.6) * exp(-length(sunDelta * vec2(1.0, 1.35)) * 6.4) * uSunAmount * 0.05;
+  color = mix(color * 12.92, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, color));
 
   vec2 vc = vUv * 2.0 - 1.0;
-  float vig = smoothstep(1.55, 0.42, dot(vc, vc));
-  color *= mix(0.86, 1.0, vig);
-
-  float grain = hash(vUv * vec2(1920.0, 1080.0) + uTime * 37.0) - 0.5;
-  color += grain * 0.02;
-
+  color *= mix(0.84, 1.0, smoothstep(1.6, 0.4, dot(vc, vc)));
+  color += (hash(vUv * vec2(1920.0, 1080.0) + uTime * 37.0) - 0.5) * 0.015;
   gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
 }
 `

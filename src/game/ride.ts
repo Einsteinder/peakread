@@ -50,10 +50,10 @@ export function stepRide(
   vz += -slope.z * (5.4 + steep * 10.2) * dt * slopeScale
   if (!stalling) {
     // A free ride stays with the crest and the pocket. W trims ahead, S checks back.
-    const pocketZ = crestZ - 1.05
+    const pocketZ = crestZ - 1.75
     const targetVz = waveVz + Math.max(-1.1, Math.min(1.1, pocketZ - z)) * 2.6
     vz += (targetVz - vz) * Math.min(1, dt * 6.4)
-    if (z > crestZ - 0.42) vz -= 4.8 * dt
+    if (z > crestZ - 0.8) vz -= 4.8 * dt
   }
 
   const drive = Math.hypot(move.x, move.z)

@@ -39,7 +39,7 @@ void main() {
   vec4 texel = texture2D(uMap, vUv);
   float alpha = texel.a * vAlpha;
   if (alpha < 0.02) discard;
-  gl_FragColor = vec4(uColor * texel.rgb, alpha);
+  gl_FragColor = vec4(uColor * texel.rgb * 1.35, alpha);
 }
 `
 
@@ -50,13 +50,25 @@ export function makeSprayTexture() {
   const ctx = canvas.getContext('2d')
   if (ctx) {
     ctx.clearRect(0, 0, 128, 128)
-    const gradient = ctx.createRadialGradient(64, 64, 2, 64, 64, 46)
-    gradient.addColorStop(0, 'rgba(255,255,255,0.72)')
-    gradient.addColorStop(0.35, 'rgba(236,246,244,0.32)')
+    // A burst of fine droplets in a faint mist, so spray never reads as soft balls.
+    const gradient = ctx.createRadialGradient(64, 64, 2, 64, 64, 60)
+    gradient.addColorStop(0, 'rgba(255,255,255,0.1)')
+    gradient.addColorStop(0.5, 'rgba(240,248,248,0.04)')
     gradient.addColorStop(1, 'rgba(255,255,255,0)')
     ctx.fillStyle = gradient
     ctx.fillRect(0, 0, 128, 128)
+    let seed = 7
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    for (let i = 0; i < 260; i += 1) {
+      const angle = rand() * Math.PI * 2
+      const reach = Math.pow(rand(), 0.8) * 58
+      ctx.fillStyle = `rgba(255,255,255,${(1 - reach / 62) * (0.35 + rand() * 0.65)})`
+      ctx.beginPath()
+      ctx.arc(64 + Math.cos(angle) * reach, 64 + Math.sin(angle) * reach, 0.5 + rand() * rand() * 2.2, 0, Math.PI * 2)
+      ctx.fill()
+    }
   }
+
   const texture = new CanvasTexture(canvas)
   texture.needsUpdate = true
   return texture
@@ -153,11 +165,15 @@ export function createLipCurtain() {
         varying vec3 vWorld;
         float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         void main() {
-          float n = hash(floor(vWorld.xz * 8.0 + uTime));
+          vec2 q = vec2(vUv.x * 90.0, vUv.y * 5.0 - uTime * 7.0);
+          vec2 i = floor(q);
+          vec2 f = fract(q);
+          f = f * f * (3.0 - 2.0 * f);
+          float n = mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + 1.0), f.x), f.y);
           float sheet = smoothstep(0.0, 0.04, vUv.y) * smoothstep(1.0, 0.08, vUv.y);
-          float alpha = sheet * (0.42 + n * 0.28) * smoothstep(0.01, 0.06, vUv.x) * smoothstep(0.99, 0.94, vUv.x);
+          float alpha = sheet * (0.12 + n * n * 0.75) * smoothstep(0.01, 0.06, vUv.x) * smoothstep(0.99, 0.94, vUv.x);
           if (alpha < 0.03) discard;
-          gl_FragColor = vec4(vec3(0.93, 0.97, 0.96), alpha);
+          gl_FragColor = vec4(vec3(1.25, 1.36, 1.42) * (0.75 + 0.5 * n), alpha);
         }
       `,
     }),

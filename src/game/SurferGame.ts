@@ -1,4 +1,5 @@
 import {
+  ACESFilmicToneMapping,
   BackSide,
   CanvasTexture,
   DirectionalLight,
@@ -10,21 +11,17 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
-  NoToneMapping,
   Object3D,
   PCFShadowMap,
-  PMREMGenerator,
   PerspectiveCamera,
   SRGBColorSpace,
   Scene,
   ShaderMaterial,
   SphereGeometry,
   Texture,
-  UnsignedByteType,
   Vector2,
   Vector3,
   WebGLRenderer,
-  WebGLRenderTarget,
 } from 'three'
 import { OceanAudio } from './audio'
 import { PLAY_X, PLAY_Z_MAX, PLAY_Z_MIN, guideBound, spawnCrestZ } from './bounds'
@@ -46,6 +43,7 @@ import { makeOceanGeometry } from './oceanMesh'
 import { isConstrainedView, needsSafeRenderer, releaseContext, viewportSize } from './device'
 import { createPostFx, type PostFx } from './postfx'
 import { skyFragment, skyVertex, waterFragment, waterVertex } from './shaders'
+import { applySky, createSkyUniforms, makeFoamTexture, makeRippleTexture, sunDirection } from './look'
 import { buildSurferRig, type SurferRig } from './surferRig'
 import {
   BREAK_Z,
@@ -137,7 +135,7 @@ type Options = {
 type RiderState = 'paddle' | 'ride' | 'wipeout' | 'debrief'
 
 const MAX_WAVES = 4
-const SUN_DIR = new Vector3(0.58, 0.62, -0.28).normalize()
+const SUN_DIR = sunDirection()
 const PADDLE_X = PLAY_X
 const PADDLE_Z_MIN = PLAY_Z_MIN
 const PADDLE_Z_MAX = PLAY_Z_MAX
@@ -155,7 +153,7 @@ export class SurferGame {
   private material: ShaderMaterial
   private post: PostFx
   private sunLight: DirectionalLight
-  private envMap: Texture | null = null
+  private disposeSky: () => void = () => {}
   private sunUv = new Vector2(0.7, 0.78)
   private sunWorld = new Vector3()
   private rig: SurferRig | null = null
@@ -170,9 +168,6 @@ export class SurferGame {
   private lipSpray: SprayField
   private mist: SprayField
   private curtain: ReturnType<typeof createLipCurtain>
-  private reflectTarget = new WebGLRenderTarget(512, 288, { type: UnsignedByteType, samples: 0 })
-  private reflectCam = new PerspectiveCamera(52, 16 / 9, 0.1, 420)
-  private reflectMatrix = new Matrix4()
   private audio = new OceanAudio()
   private waves: LiveWave[] = []
   private queue: WaveKind[] = []
@@ -278,8 +273,8 @@ export class SurferGame {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.constrained ? 1 : 1.15))
     this.renderer.setClearColor(0x8aa8ae, 1)
     this.renderer.outputColorSpace = SRGBColorSpace
-    this.renderer.toneMapping = NoToneMapping
-    this.renderer.toneMappingExposure = 1.12
+    this.renderer.toneMapping = ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 0.82
     this.renderer.shadowMap.enabled = !this.safeGpu
     this.renderer.shadowMap.type = PCFShadowMap
     this.renderer.debug.checkShaderErrors = true
@@ -290,18 +285,12 @@ export class SurferGame {
     this.camera.lookAt(this.look)
     this.camera.updateMatrixWorld()
 
-    this.scene.fog = new Fog(0xb7c9ce, 140, 460)
-    this.scene.add(new HemisphereLight(0xfff4e4, 0x6d8c96, 2.45))
-    const fill = new DirectionalLight(0xf2f6f4, 1.85)
-    fill.position.set(-0.35, 0.62, 0.7)
-    this.scene.add(fill)
-    const rim = new DirectionalLight(0xfff1d6, 0.8)
-    rim.position.set(0.7, 0.35, -0.4)
-    this.scene.add(rim)
-    const cliffFill = new DirectionalLight(0xffe2c4, 2.4)
-    cliffFill.position.set(0.15, 0.55, -0.85)
-    this.scene.add(cliffFill)
-    this.sunLight = new DirectionalLight(0xffe0b0, 3.8)
+    this.scene.fog = new Fog(0xaebfd0, 130, 520)
+    this.scene.add(new HemisphereLight(0xcfe2ff, 0x5b5348, 0.55))
+    const bounce = new DirectionalLight(0xffe6c8, 0.55)
+    bounce.position.set(0.1, 0.4, -0.9)
+    this.scene.add(bounce)
+    this.sunLight = new DirectionalLight(0xfff0d8, 3.4)
     this.sunLight.position.copy(SUN_DIR).multiplyScalar(78)
     this.sunLight.castShadow = !this.safeGpu
     const shadowRes = this.constrained ? 1024 : 2048
@@ -318,18 +307,19 @@ export class SurferGame {
     this.scene.add(this.sunLight)
     this.scene.add(this.sunLight.target)
 
+    const skyUniforms = createSkyUniforms()
     this.sky = new Mesh(
       new SphereGeometry(280, 48, 28),
       new ShaderMaterial({
         side: BackSide,
         depthWrite: false,
-        uniforms: { uSunDir: { value: SUN_DIR.clone() } },
+        uniforms: skyUniforms,
         vertexShader: skyVertex,
         fragmentShader: skyFragment,
       }),
     )
     this.scene.add(this.sky)
-    this.buildEnvironment()
+    this.disposeSky = applySky(this.renderer, this.scene, this.sky.material as ShaderMaterial, skyUniforms)
 
     const mobile = this.constrained
     const segmentsX = mobile ? 140 : 220
@@ -356,9 +346,6 @@ export class SurferGame {
         uShadowMatrix: { value: new Matrix4() },
         uShadowOn: { value: 0 },
         uShadowMapSize: { value: new Vector2(2048, 2048) },
-        uReflect: { value: null },
-        uReflectOn: { value: 0 },
-        uReflectMatrix: { value: new Matrix4() },
         uStroke: { value: 0 },
         uCoach: { value: options.hints ? 1 : 0 },
         uCoachX: { value: 0 },
@@ -368,6 +355,11 @@ export class SurferGame {
       },
       vertexShader: waterVertex,
       fragmentShader: waterFragment,
+    })
+    // The sky objects are shared, so the photo reaches the water as soon as it lands.
+    Object.assign(this.material.uniforms, skyUniforms, {
+      uRipple: { value: makeRippleTexture() },
+      uFoamMap: { value: makeFoamTexture() },
     })
     this.material.toneMapped = true
     this.water = new Mesh(geometry, this.material)
@@ -462,7 +454,9 @@ export class SurferGame {
     this.post.dispose()
     this.renderer.dispose()
     releaseContext(this.renderer, this.canvas)
-    this.envMap?.dispose()
+    this.disposeSky()
+    this.material.uniforms.uRipple.value.dispose()
+    this.material.uniforms.uFoamMap.value.dispose()
     this.sunLight.shadow.map?.dispose()
     this.material.dispose()
     this.water.geometry.dispose()
@@ -481,7 +475,6 @@ export class SurferGame {
     this.curtain.mesh.geometry.dispose()
     ;(this.curtain.mesh.material as Material).dispose()
     this.sprayMapTex.dispose()
-    this.reflectTarget.dispose()
     const host = window as Window & { __peakread?: { owner?: SurferGame } }
     if (host.__peakread?.owner === this) delete host.__peakread
   }
@@ -496,6 +489,7 @@ export class SurferGame {
         mapped.map?.dispose()
         mapped.normalMap?.dispose()
         mapped.roughnessMap?.dispose()
+        for (const texture of (item.userData.textures ?? []) as Texture[]) texture.dispose()
         item.dispose()
       }
       if (Array.isArray(material)) material.forEach(disposeMaterial)
@@ -627,26 +621,6 @@ export class SurferGame {
   private freeQueue(): WaveKind[] {
     const kinds: WaveKind[] = ['right', 'left', 'aframe', 'closeout']
     return Array.from({ length: 8 }, (_, i) => kinds[(i + 1) % kinds.length])
-  }
-
-  private buildEnvironment() {
-    try {
-      const pmrem = new PMREMGenerator(this.renderer)
-      const envScene = new Scene()
-      const envSky = this.sky.clone()
-      envSky.material = (this.sky.material as Material).clone()
-      envSky.geometry = this.sky.geometry.clone()
-      envScene.add(envSky)
-      const target = pmrem.fromScene(envScene, 0.02)
-      this.envMap = target.texture
-      this.scene.environment = this.envMap
-      envSky.geometry.dispose()
-      ;(envSky.material as Material).dispose()
-      pmrem.dispose()
-    } catch {
-      this.scene.environment = null
-      this.envMap = null
-    }
   }
 
   private guardShaders() {
@@ -804,7 +778,6 @@ export class SurferGame {
     this.syncUniforms()
     this.updateSunScreen()
     this.post.setTime(this.time)
-    if (!this.safeGpu) this.renderReflection()
     this.post.render()
     this.raf = requestAnimationFrame(this.tick)
   }
@@ -843,33 +816,6 @@ export class SurferGame {
       this.material.uniforms.uShadowOn.value = 1
       this.material.uniforms.uShadowMapSize.value.set(shadow.mapSize.x, shadow.mapSize.y)
     }
-  }
-
-  private renderReflection() {
-    const waterY = 0.2
-    this.reflectCam.fov = this.camera.fov
-    this.reflectCam.aspect = this.camera.aspect
-    this.reflectCam.position.set(this.camera.position.x, waterY * 2 - this.camera.position.y, this.camera.position.z)
-    this.reflectCam.up.set(0, -1, 0)
-    this.reflectCam.lookAt(this.look.x, waterY * 2 - this.look.y, this.look.z)
-    this.reflectCam.updateMatrixWorld()
-    this.reflectCam.updateProjectionMatrix()
-    const shadowWas = this.material.uniforms.uShadowOn.value
-    const reflectWas = this.material.uniforms.uReflectOn.value
-    this.material.uniforms.uShadowOn.value = 0
-    this.material.uniforms.uReflectOn.value = 0
-    this.water.visible = false
-    this.renderer.setRenderTarget(this.reflectTarget)
-    this.renderer.clear()
-    this.renderer.render(this.scene, this.reflectCam)
-    this.renderer.setRenderTarget(null)
-    this.water.visible = true
-    this.material.uniforms.uShadowOn.value = shadowWas
-    this.material.uniforms.uReflectOn.value = reflectWas
-    this.reflectMatrix.multiplyMatrices(this.reflectCam.projectionMatrix, this.reflectCam.matrixWorldInverse)
-    this.material.uniforms.uReflect.value = this.reflectTarget.texture
-    this.material.uniforms.uReflectMatrix.value.copy(this.reflectMatrix)
-    this.material.uniforms.uReflectOn.value = this.safeGpu ? 0.0 : 1.0
   }
 
   private stepOcean(dt: number) {
@@ -1538,7 +1484,7 @@ export class SurferGame {
     this.look.lerp(
       new Vector3(
         lookX,
-        riding && lens ? lens.lookY : diving ? surface.y - 0.15 : debrief ? 1.4 : narrow ? 1.85 : 2.35,
+        riding && lens ? lens.lookY : diving ? surface.y - 0.15 : debrief ? 1.4 : narrow ? 1.2 : 1.35,
         lookZ,
       ),
       1 - Math.pow(0.001, dt),
@@ -1560,10 +1506,10 @@ export class SurferGame {
     const reach = wave ? lipThrow(wave, amp, pitch) : 0
     const faceW = wave ? faceWidth(wave) : 8
     // Stay in the trough, shoreward of the lip, far enough back that the rider and board stay in frame.
-    const side = narrow ? 3.1 : 5.4
+    const side = narrow ? 2.8 : 4.4
     const x = surface.x - this.rideDir * side
-    const lipClear = wave ? wave.crestZ - Math.max(reach, faceW * 0.35) - (narrow ? 8.5 : 10.5) : surface.z - 14
-    const z = Math.min(surface.z - (narrow ? 12.4 : 15.2), lipClear)
+    const lipClear = wave ? wave.crestZ - Math.max(reach, faceW * 0.35) - (narrow ? 7 : 8) : surface.z - 11
+    const z = Math.min(surface.z - (narrow ? 10 : 11), lipClear)
     const water = oceanSurface(x, z, this.time, this.waves).y
     return {
       x,
@@ -1707,15 +1653,15 @@ export class SurferGame {
         this.lipSpray.vel[i * 3] = 0.4 + (Math.random() - 0.5) * 2.2
         this.lipSpray.vel[i * 3 + 1] = 1.4 + Math.random() * 3.1
         this.lipSpray.vel[i * 3 + 2] = -2.1 - Math.random() * 2.8
-        this.lipSpray.scale[i] = 0.16 + Math.random() * 0.22
-        this.lipSpray.alpha[i] = 0.55 + Math.random() * 0.3
+        this.lipSpray.scale[i] = 0.07 + Math.random() * 0.13
+        this.lipSpray.alpha[i] = 0.4 + Math.random() * 0.35
       } else {
         this.lipSpray.vel[i * 3 + 1] -= 6.2 * dt
         this.lipSpray.pos[i * 3] += this.lipSpray.vel[i * 3] * dt
         this.lipSpray.pos[i * 3 + 1] += this.lipSpray.vel[i * 3 + 1] * dt
         this.lipSpray.pos[i * 3 + 2] += this.lipSpray.vel[i * 3 + 2] * dt
         this.lipSpray.alpha[i] = Math.max(0, this.lipSpray.alpha[i] - dt * 0.55)
-        this.lipSpray.scale[i] += dt * 0.12
+        this.lipSpray.scale[i] += dt * 0.05
       }
     }
     syncSpray(this.lipSpray)

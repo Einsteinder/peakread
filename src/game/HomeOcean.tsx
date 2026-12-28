@@ -1,14 +1,15 @@
 import { useEffect, useRef } from 'react'
 import {
+  ACESFilmicToneMapping,
   BackSide,
   DirectionalLight,
   Fog,
   HemisphereLight,
   Matrix4,
   Mesh,
-  NoToneMapping,
+  MeshStandardMaterial,
+  Texture,
   PCFShadowMap,
-  PMREMGenerator,
   PerspectiveCamera,
   SRGBColorSpace,
   Scene,
@@ -17,16 +18,16 @@ import {
   Vector2,
   Vector3,
   WebGLRenderer,
-  WebGLRenderTarget,
 } from 'three'
 import { buildCoast } from './coast'
 import { isConstrainedView, needsSafeRenderer, releaseContext, viewportSize } from './device'
+import { applySky, createSkyUniforms, makeFoamTexture, makeRippleTexture, sunDirection } from './look'
 import { makeOceanGeometry } from './oceanMesh'
 import { createPostFx } from './postfx'
 import { skyFragment, skyVertex, waterFragment, waterVertex } from './shaders'
 import { KIND_INDEX, LINEUP_Z, jackAtCrest, makeWave, stepWave, type LiveWave } from './waves'
 
-const SUN_DIR = new Vector3(0.58, 0.62, -0.28).normalize()
+const SUN_DIR = sunDirection()
 
 export function HomeOcean() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -60,16 +61,16 @@ export function HomeOcean() {
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, constrained ? 1 : 1.1))
     renderer.outputColorSpace = SRGBColorSpace
-    renderer.toneMapping = NoToneMapping
-    renderer.toneMappingExposure = 1.12
+    renderer.toneMapping = ACESFilmicToneMapping
+    renderer.toneMappingExposure = 0.82
     renderer.shadowMap.enabled = !safeGpu
     renderer.shadowMap.type = PCFShadowMap
     renderer.debug.checkShaderErrors = true
 
     const scene = new Scene()
-    scene.fog = new Fog(0xb7c9ce, 150, 460)
-    scene.add(new HemisphereLight(0xf4e6cc, 0x6d5a46, 1.05))
-    const sun = new DirectionalLight(0xffe0b0, 3.6)
+    scene.fog = new Fog(0xaebfd0, 130, 520)
+    scene.add(new HemisphereLight(0xcfe2ff, 0x5b5348, 0.55))
+    const sun = new DirectionalLight(0xfff0d8, 3.4)
     sun.position.copy(SUN_DIR).multiplyScalar(78)
     sun.castShadow = !safeGpu
     sun.shadow.mapSize.set(1024, 1024)
@@ -86,34 +87,20 @@ export function HomeOcean() {
     camera.position.set(1.8, 3.8, LINEUP_Z - 10.5)
     camera.lookAt(-1.2, 2.1, LINEUP_Z + 14)
 
+    const skyUniforms = createSkyUniforms()
     const sky = new Mesh(
       new SphereGeometry(280, 40, 24),
       new ShaderMaterial({
         side: BackSide,
         depthWrite: false,
-        uniforms: { uSunDir: { value: SUN_DIR.clone() } },
+        uniforms: skyUniforms,
         vertexShader: skyVertex,
         fragmentShader: skyFragment,
       }),
     )
     scene.add(sky)
 
-    let envTarget: WebGLRenderTarget | null = null
-    try {
-      const pmrem = new PMREMGenerator(renderer)
-      const envScene = new Scene()
-      const envSky = sky.clone()
-      envSky.material = (sky.material as ShaderMaterial).clone()
-      envSky.geometry = sky.geometry.clone()
-      envScene.add(envSky)
-      envTarget = pmrem.fromScene(envScene, 0.02)
-      scene.environment = envTarget.texture
-      envSky.geometry.dispose()
-      ;(envSky.material as ShaderMaterial).dispose()
-      pmrem.dispose()
-    } catch {
-      scene.environment = null
-    }
+    const disposeSky = applySky(renderer, scene, sky.material as ShaderMaterial, skyUniforms)
 
     const mobile = constrained
     const water = new Mesh(
@@ -139,9 +126,6 @@ export function HomeOcean() {
           uShadowMatrix: { value: new Matrix4() },
           uShadowOn: { value: 0 },
           uShadowMapSize: { value: new Vector2(1024, 1024) },
-          uReflect: { value: null },
-          uReflectOn: { value: 0 },
-          uReflectMatrix: { value: new Matrix4() },
           uStroke: { value: 0 },
           uCoach: { value: 0 },
           uCoachX: { value: 0 },
@@ -153,6 +137,11 @@ export function HomeOcean() {
         fragmentShader: waterFragment,
       }),
     )
+    const waterUniforms = (water.material as ShaderMaterial).uniforms
+    Object.assign(waterUniforms, skyUniforms, {
+      uRipple: { value: makeRippleTexture() },
+      uFoamMap: { value: makeFoamTexture() },
+    })
     scene.add(water)
     const coast = buildCoast()
     scene.add(coast)
@@ -221,7 +210,9 @@ export function HomeOcean() {
       window.removeEventListener('orientationchange', resize)
       window.visualViewport?.removeEventListener('resize', resize)
       post.dispose()
-      envTarget?.dispose()
+      disposeSky()
+      waterUniforms.uRipple.value.dispose()
+      waterUniforms.uFoamMap.value.dispose()
       renderer.dispose()
       releaseContext(renderer, canvas)
       water.geometry.dispose()
@@ -231,7 +222,15 @@ export function HomeOcean() {
       coast.traverse((child) => {
         const mesh = child as Mesh
         mesh.geometry?.dispose()
-        for (const material of [mesh.material].flat()) material?.dispose()
+        for (const material of [mesh.material].flat()) {
+          if (!material) continue
+          const mapped = material as MeshStandardMaterial
+          mapped.map?.dispose()
+          mapped.normalMap?.dispose()
+          mapped.roughnessMap?.dispose()
+          for (const texture of (material.userData.textures ?? []) as Texture[]) texture.dispose()
+          material.dispose()
+        }
       })
     }
   }, [])
