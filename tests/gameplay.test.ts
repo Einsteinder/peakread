@@ -5,6 +5,7 @@ import { closeoutSmartPass, closeoutWipes, holdingOutside } from '../src/game/cl
 import { lineupForward, screenMove } from '../src/game/controls'
 import { DIVE_CLEAR, LATE_DIVE_GRACE, diveClearsWhitewater, lateDiveWindow } from '../src/game/duck'
 import { lerpAngle, stepRide } from '../src/game/ride'
+import { behindPeak, judgePump } from '../src/game/rules'
 import { swellVelocity } from '../src/game/swell'
 import {
   LINEUP_Z,
@@ -150,13 +151,18 @@ describe('camera-relative ride controls', () => {
     expect(left.x).toBeGreaterThan(0.9)
   })
 
-  it('lets W trim forward along the camera', () => {
+  it('trims down the line with W and never climbs out the back', () => {
     const slope = { x: 0, z: -0.2 }
-    let body = { x: 0, z: 22, vx: 0, vz: -1.2, heading: 0 }
-    for (let i = 0; i < 18; i += 1) {
-      body = stepRide(body, { strafe: 0, thrust: 1 }, forward, slope, 24, 1 / 30)
+    for (const dir of [1, -1]) {
+      let body = { x: 0, z: 22.6, vx: 0, vz: -6, heading: 0 }
+      let crest = 24
+      for (let i = 0; i < 60; i += 1) {
+        crest -= 4 / 30
+        body = stepRide(body, { strafe: 0, thrust: 1 }, forward, slope, crest, 1 / 30, -4, 0, dir)
+        expect(body.z).toBeLessThan(crest)
+      }
+      expect(body.x * dir).toBeGreaterThan(8)
     }
-    expect(body.vz).toBeGreaterThan(-1.2)
   })
 })
 
@@ -403,5 +409,21 @@ describe('kick-out turn', () => {
     const next = lerpAngle(-2.52, Math.PI, 0.5)
     expect(next).toBeLessThan(-2.52)
     expect(next).toBeGreaterThan(-Math.PI)
+  })
+})
+
+describe('ride rules', () => {
+  it('gives nothing for mashed or exhausted pumps', () => {
+    expect(judgePump(0.07, 100)).toBe('none')
+    expect(judgePump(0.35, 2)).toBe('none')
+    expect(judgePump(0.35, 80)).toBe('rhythm')
+    expect(judgePump(1.2, 80)).toBe('push')
+  })
+
+  it('takes a rider who turns back past the peak', () => {
+    const right = makeWave('right', -6.8)
+    expect(behindPeak(right, -13, 1)).toBe(true)
+    expect(behindPeak(right, -2, 1)).toBe(false)
+    expect(behindPeak(makeWave('aframe', 0), -13, 1)).toBe(false)
   })
 })

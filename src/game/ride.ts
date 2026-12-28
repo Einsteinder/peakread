@@ -34,8 +34,10 @@ export function stepRide(
   dt: number,
   waveVz = -6.35,
   pocketX = body.x,
+  trimDir = 0,
 ): RideBody {
-  const move = screenMove(input.strafe, input.thrust, cameraForward.x, cameraForward.z)
+  // W trims down the line, never along the camera: the camera looks out to sea.
+  const move = screenMove(input.strafe, Math.min(0, input.thrust), cameraForward.x, cameraForward.z)
   const steep = Math.hypot(slope.x, slope.z)
   let { x, z, vx, vz, heading } = body
 
@@ -46,7 +48,7 @@ export function stepRide(
   // A held rail cancels most of the cross-slope so A and D travel a similar distance.
   vx += -slope.x * (0.55 + steep * 0.7) * dt * slopeScale * (carving ? 0.22 : 1)
   vz += -slope.z * (5.4 + steep * 10.2) * dt * slopeScale
-  if (!stalling && Math.abs(input.thrust) < 0.15) {
+  if (!stalling) {
     // A free ride stays with the crest and the pocket. W trims ahead, S checks back.
     const pocketZ = crestZ - 1.05
     const targetVz = waveVz + Math.max(-1.1, Math.min(1.1, pocketZ - z)) * 2.6
@@ -60,10 +62,10 @@ export function stepRide(
     heading = lerpAngle(heading, target, 1 - Math.exp(-dt * (4.6 + drive * 3.6)))
   }
 
-  if (input.thrust > 0.15) {
-    const trim = 7.6 * input.thrust
-    vx += Math.sin(heading) * trim * dt
-    vz += Math.cos(heading) * trim * dt
+  const trimming = input.thrust > 0.15
+  if (trimming) {
+    const dir = trimDir || Math.sign(vx) || 1
+    vx += (dir * 8.4 * input.thrust - vx) * Math.min(1, dt * 3.2)
   }
 
   if (stalling) {
@@ -99,5 +101,10 @@ export function stepRide(
 
   x += vx * dt
   z += vz * dt
+  // The rider stays on the face. Nothing on the controls climbs out over the back of the wave.
+  if (!stalling && z > crestZ - 0.2) {
+    z = crestZ - 0.2
+    vz = Math.min(vz, waveVz)
+  }
   return { x, z, vx, vz, heading }
 }

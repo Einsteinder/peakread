@@ -12,6 +12,8 @@ export type LiveWave = {
   peel: number
   active: boolean
   resolved: boolean
+  /** Set while the player is on it, so the line lasts long enough to surf. */
+  ridden?: boolean
 }
 
 export const LINEUP_Z = 24.8
@@ -19,6 +21,7 @@ export const SPAWN_Z = 68
 export const BREAK_Z = 18.4
 export const SHORE_Z = -8
 export const WAVE_SPEED = 6.35
+export const RIDDEN_PACE = 0.55
 /** Jacking begins while a set is still outside the outer lineup, so z=64 can read the peak. */
 export const JACK_START = 88
 export const JACK_SPAN = 52
@@ -248,7 +251,7 @@ export function makeWave(kind: WaveKind, peakX: number): LiveWave {
 }
 
 export function waveTravelSpeed(wave: LiveWave) {
-  return WAVE_SPEED + wave.jack * 1.05 + wave.breakT * 0.7
+  return (WAVE_SPEED + wave.jack * 1.05 + wave.breakT * 0.7) * (wave.ridden ? RIDDEN_PACE : 1)
 }
 
 export function jackAtCrest(crestZ: number) {
@@ -266,7 +269,7 @@ export function stepWave(wave: LiveWave, dt: number) {
   }
   if (wave.breakT > 0.05) {
     const peelRate = wave.kind === 'closeout' ? 1.7 : wave.kind === 'aframe' ? 0.36 : 0.28
-    wave.peel = clamp(wave.peel + dt * peelRate, 0, 1)
+    wave.peel = clamp(wave.peel + dt * peelRate * (wave.ridden ? RIDDEN_PACE : 1), 0, 1)
   }
   if (wave.amp < baseAmp(wave.kind)) {
     wave.amp = Math.min(baseAmp(wave.kind), wave.amp + dt * 0.62)

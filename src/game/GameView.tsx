@@ -80,6 +80,10 @@ export function GameView({
   }, [mode])
 
   useEffect(() => {
+    gameRef.current?.setPaused(menuOpen)
+  }, [menuOpen])
+
+  useEffect(() => {
     gameRef.current?.setHints(hints)
   }, [hints])
 
@@ -172,7 +176,8 @@ export function GameView({
             </div>
           </div>
         </div>
-        {toast && !debrief ? <div className="toast">{toast.text}</div> : null}
+        {menuOpen ? <div className="toast">{copy.paused[lang]}</div> : null}
+        {toast && !debrief && !menuOpen ? <div className="toast">{toast.text}</div> : null}
         {debrief ? (
           <button
             type="button"
@@ -313,6 +318,9 @@ function labelsFor(lang: Lang): Labels {
     cleanDrop: t(lang, copy.cleanDrop),
     missed: t(lang, copy.missed),
     kickout: t(lang, copy.kickout),
+    behindPeak: t(lang, copy.behindPeak),
+    noRead: t(lang, copy.noRead),
+    paddledBack: t(lang, copy.paddledBack),
   }
 }
 

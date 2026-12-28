@@ -31,6 +31,7 @@ import { PLAY_X, PLAY_Z_MAX, PLAY_Z_MIN, guideBound, spawnCrestZ } from './bound
 import { closeoutSmartPass, closeoutWipes, holdingOutside } from './closeout'
 import { DIVE_CLEAR, DIVE_COOLDOWN, DIVE_DURATION, LATE_DIVE_GRACE, diveClearsWhitewater } from './duck'
 import { lerpAngle, stepRide } from './ride'
+import { behindPeak, judgePump } from './rules'
 import { integrateSwell } from './swell'
 import { faceWidth, lipPitch, lipThrow, loftPoint, visualShoulder } from './breaker'
 import {
@@ -118,6 +119,9 @@ export type Labels = {
   cleanDrop: string
   missed: string
   kickout: string
+  behindPeak: string
+  noRead: string
+  paddledBack: string
 }
 
 type Options = {
@@ -138,7 +142,7 @@ const PADDLE_X = PLAY_X
 const PADDLE_Z_MIN = PLAY_Z_MIN
 const PADDLE_Z_MAX = PLAY_Z_MAX
 const RIDE_X = PLAY_X
-const RIDE_Z_MIN = PLAY_Z_MIN
+const RIDE_Z_MIN = -1
 const RIDE_Z_MAX = PLAY_Z_MAX
 
 export class SurferGame {
@@ -236,6 +240,9 @@ export class SurferGame {
   private kickTimer = 0
   private sprinting = false
   private placed = false
+  private pausedAt = 0
+  /** Whether the player did something deliberate about the current set. */
+  private readSet = false
 
   constructor(canvas: HTMLCanvasElement, options: Options) {
     this.canvas = canvas
@@ -494,6 +501,23 @@ export class SurferGame {
       if (Array.isArray(material)) material.forEach(disposeMaterial)
       else if (material) disposeMaterial(material)
     })
+  }
+
+  setPaused(paused: boolean) {
+    if (this.ended || paused === this.pausedAt > 0) return
+    if (paused) {
+      this.pausedAt = performance.now()
+      this.running = false
+      cancelAnimationFrame(this.raf)
+      this.releaseInput()
+      return
+    }
+    const now = performance.now()
+    this.debriefUntil += now - this.pausedAt
+    this.pausedAt = 0
+    this.running = true
+    this.last = now
+    this.raf = requestAnimationFrame(this.tick)
   }
 
   endFree() {
@@ -938,6 +962,7 @@ export class SurferGame {
     wave.crestZ = spawnCrestZ(this.z, SPAWN_Z)
     this.waves.push(wave)
     this.spawnCooldown = 99
+    this.readSet = false
     if (!this.placed) {
       this.x = wave.peakX * 0.42
       this.z = LINEUP_Z
@@ -1003,6 +1028,7 @@ export class SurferGame {
     const input = this.inputVector()
     const diving = this.diveTimer > 0
     this.sprinting = this.paddleHeld && this.stamina > 1 && !diving
+    if (diving || this.sprinting || input.y > 0.3) this.readSet = true
     if (this.sprinting && Math.hypot(input.x, input.y) < 0.18) input.y = 1
     const move = this.screenMove(input.x, input.y)
     const speed = diving ? 3.4 : this.sprinting ? 10.6 : 6.6
@@ -1164,6 +1190,7 @@ export class SurferGame {
       (distCrest < 3.2 && distCrest > 0.15 && distPeak < 3.1 && wave.jack > 0.52 && this.readiness >= 18)
     this.state = 'ride'
     this.rideWave = wave
+    wave.ridden = true
     this.rideDir = wave.kind === 'left' ? -1 : wave.kind === 'aframe' ? (this.x >= wave.peakX ? 1 : -1) : 1
     this.heading = Math.atan2(this.rideDir * 0.72, -1)
     this.vx = this.rideDir * 1.6
@@ -1218,6 +1245,7 @@ export class SurferGame {
       dt,
       -waveTravelSpeed(wave),
       pocket.x,
+      this.rideDir,
     )
     this.vx = next.vx
     this.vz = next.vz
@@ -1261,8 +1289,12 @@ export class SurferGame {
       this.wipe(wave.kind === 'closeout' ? this.labels.closeoutWipe : this.labels.latePopup)
       return
     }
-    const shoulderEnd = wave.kind === 'aframe' ? 16 : 20
-    if (Math.abs(this.x - wave.peakX) > shoulderEnd || this.rideTime > 8.6 || wave.crestZ < 6) this.finishRide(false)
+    if (this.rideTime > 0.6 && behindPeak(wave, this.x, this.rideDir)) {
+      this.wipe(this.labels.behindPeak)
+      return
+    }
+    const shoulderEnd = wave.kind === 'aframe' ? 24 : 30
+    if (Math.abs(this.x - wave.peakX) > shoulderEnd || this.rideTime > 12 || wave.crestZ < 1.5) this.finishRide(false)
   }
 
   private finishRide(kick: boolean) {
@@ -1332,6 +1364,9 @@ export class SurferGame {
       this.lastResolved = wave
       if (wave.kind === 'closeout' && (this.caughtInside || this.closeoutInside) && this.diveClearLeft <= 0 && this.diveTimer <= 0) {
         this.wipe(this.labels.closeoutWipe)
+      } else if (wave.kind === 'closeout' && !this.readSet) {
+        this.toast(this.labels.noRead)
+        this.beginDebrief('miss')
       } else if (
         wave.kind === 'closeout' &&
         closeoutSmartPass({ surferZ: this.z, crestZ: wave.crestZ, diving: this.diveClearLeft > 0 || this.diveTimer > 0 })
@@ -1371,6 +1406,14 @@ export class SurferGame {
   private advanceAfterDebrief() {
     this.debrief = null
     this.state = 'paddle'
+    // A finished ride ends near the beach. Put the surfer back outside so the next set is fair.
+    if (this.z < LINEUP_Z - 3) {
+      this.z = LINEUP_Z
+      this.vx = 0
+      this.vz = 0
+      this.heading = 0
+      this.toast(this.labels.paddledBack)
+    }
     this.stamina = Math.min(100, this.stamina + 16)
     if (this.mode === 'daily' && this.resolvedCount >= this.queue.length) {
       this.finish()
@@ -1751,9 +1794,10 @@ export class SurferGame {
   }
 
   private applyPump() {
-    const interval = this.time - this.lastPumpAt
-    const rhythm = interval >= 0.22 && interval <= 0.58
+    const verdict = judgePump(this.time - this.lastPumpAt, this.stamina)
     this.lastPumpAt = this.time
+    if (verdict === 'none') return
+    const rhythm = verdict === 'rhythm'
     this.pumpBlend = 1
     const boost = rhythm ? 3.8 : 2
     this.vz -= boost

@@ -41,7 +41,7 @@ export const copy = {
   paddleHint: { en: 'Hold Paddle to sprint. Tap Pop up in the pocket. Duck dive under whitewater.', zh: '按住划水加速。浪峰窗口点起乘。白水来时潜越。' },
   rideHint: { en: 'Carve with the stick. Tap Pump on the face, then Kick out.', zh: '摇杆顺浪走壁。浪壁上点抽板，再收浪。' },
   paddleHintDesktop: { en: 'WASD move · Shift/J sprint paddle · Space/K pop up · E/C duck dive', zh: 'WASD 移动 · Shift/J 划水加速 · 空格/K 起乘 · E/C 潜越' },
-  rideHintDesktop: { en: 'A/D carve · W/S trim or stall · Shift/J pump · Q/X kick out', zh: 'A/D 转弯 · W/S 冲浪壁或回浪窝 · Shift/J 抽板 · Q/X 收浪' },
+  rideHintDesktop: { en: 'A/D carve · W speed down the line · S stall · Shift/J pump · Q/X kick out', zh: 'A/D 转弯 · W 顺浪加速 · S 减速回浪窝 · Shift/J 抽板 · Q/X 收浪' },
   tooEarlyPocket: { en: 'Too early — paddle into the pocket', zh: '起乘太早，先划进浪峰' },
   cleanDrop: { en: 'Clean Drop!', zh: '干净起乘' },
   endSession: { en: 'End session', zh: '结束本局' },
@@ -54,6 +54,10 @@ export const copy = {
   earlyPopup: { en: 'Too early — the wave rolled under you', zh: '太早了 — 浪从你身下滚过' },
   missed: { en: 'Wave passed — you were off the peak', zh: '浪过去了 — 你不在浪峰上' },
   kickout: { en: 'Clean kick-out', zh: '干净收浪' },
+  behindPeak: { en: 'Swallowed — you turned back into the whitewater', zh: '被白水吞了 — 你掉头滑回了浪峰后面' },
+  noRead: { en: 'No read — paddle out or duck dive a closeout', zh: '没有读浪 — 关门浪要主动往外划或潜越' },
+  paddledBack: { en: 'Paddled back out to the lineup', zh: '已划回等浪区' },
+  paused: { en: 'Paused', zh: '已暂停' },
   results: { en: 'Session card', zh: '本局成绩' },
   rides: { en: 'Rides', zh: '抓浪成功' },
   passes: { en: 'Smart passes', zh: '主动放浪' },
@@ -105,6 +109,11 @@ export function waveTakeaway(lang: Lang, kind: WaveKind, outcome: WaveOutcome): 
       return lang === 'zh'
         ? '浪墙一起立起、没有打开的浪肩，停在外面就是正确读法。'
         : 'The crest walled up all at once with no open shoulder — holding outside was the read.'
+    }
+    if (outcome === 'miss') {
+      return lang === 'zh'
+        ? '放浪也要主动：往外划到浪外，或在白水到来时潜越。'
+        : 'Letting it go is an action: paddle out past it, or duck dive the whitewater.'
     }
     return lang === 'zh'
       ? '关门浪没有可走的浪肩。看见平直浪墙，就主动放浪。'

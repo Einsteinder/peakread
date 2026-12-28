@@ -11,7 +11,7 @@ export function isConstrainedView() {
   if (typeof window === 'undefined') return false
   const coarse = window.matchMedia?.('(pointer: coarse)')?.matches ?? false
   const shortSide = Math.min(window.innerWidth || 0, window.innerHeight || 0)
-  return isIOS() || coarse || shortSide < 760
+  return isIOS() || coarse || shortSide < 500
 }
 
 /** Desktop Safari and every iOS browser use WebKit/Metal, which mishandles the composer path. */
