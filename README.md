@@ -6,7 +6,7 @@
 
 **Read the peak. Catch with purpose. Trim the open shoulder.**
 
-**Live Demo:** [peakread.apps.grok.bot](https://peakread.apps.grok.bot)
+**Live Demo:** [einsteinder.github.io/peakread](https://einsteinder.github.io/peakread/)
 
 PeakRead is a real-time 3D wave-reading game for desktop and mobile. You sit in a living lineup, watch each set jack, then decide whether to paddle, pop up, or let a closeout pass. The interface ships in **English** and **中文**.
 
