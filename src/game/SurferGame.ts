@@ -30,7 +30,7 @@ import { DIVE_CLEAR, DIVE_COOLDOWN, DIVE_DURATION, LATE_DIVE_GRACE, diveClearsWh
 import { lerpAngle, stepRide } from './ride'
 import { behindPeak, judgePump } from './rules'
 import { integrateSwell } from './swell'
-import { faceWidth, lipPitch, lipThrow, loftPoint, visualShoulder } from './breaker'
+import { lipPitch, lipThrow, loftPoint, visualShoulder } from './breaker'
 import {
   createLipCurtain,
   createSprayField,
@@ -222,6 +222,10 @@ export class SurferGame {
   private constrained = false
   private safeGpu = false
   private look = new Vector3()
+  private camOffset = new Vector3(0.45, 2.05, -6.4)
+  private lookOffset = new Vector3(0, 0.6, 3.5)
+  private riderY = 0
+  private camLift = 0
   private logs: WaveLog[] = []
   private needsReset = false
   private resetUntil = 0
@@ -835,7 +839,7 @@ export class SurferGame {
       this.floatSurfer(dt)
       this.placeSurfer(dt)
       this.updateBubbles()
-      // The camera holds still here, so the only jump happens behind the fade.
+      this.updateCamera(dt)
       this.updateSpray(this.spray, dt, 1.15)
       this.updateLipSpray(dt)
       this.updateMist(dt)
@@ -1139,12 +1143,6 @@ export class SurferGame {
     this.heading = Math.atan2(this.rideDir * 0.72, -1)
     this.vx = this.rideDir * 1.6
     this.vz = -3.2
-    const takeoff = oceanSurface(this.x, this.z, this.time, this.waves)
-    const narrowTakeoff = this.narrowView()
-    const lens = this.rideLens(takeoff, wave, narrowTakeoff)
-    this.camera.position.set(lens.x, lens.y, lens.z)
-    this.look.set(lens.lookX, lens.lookY, lens.lookZ)
-    this.camera.lookAt(this.look)
     this.rideTime = 0
     this.pocketTime = 0
     this.popupBlend = 0
@@ -1442,91 +1440,72 @@ export class SurferGame {
     void dt
   }
 
+  /**
+   * The camera is rigged to the rider: it moves with them one for one, and only the
+   * offset from them is eased, so it never trails behind or drifts off with the wave.
+   */
   private updateCamera(dt: number, snap = false) {
     const incoming = this.waves.find((wave) => wave.active && (!wave.resolved || wave.amp > 0.6))
     const riding = this.state === 'ride'
-    const waveZ = incoming ? incoming.crestZ : this.z + 18
     const diving = this.diveTimer > 0
     const narrow = this.narrowView()
     const landscape = this.camera.aspect > 1.35 && viewportSize(this.canvas).height < 520
-    const surface = oceanSurface(this.x, this.z, this.time, this.waves)
+    const rider = oceanSurface(this.x, this.z, this.time, this.waves)
     const rideWave = this.rideWave ?? incoming
-    const lens = riding ? this.rideLens(surface, rideWave, narrow) : null
-    const lookZ = riding && lens
-      ? lens.lookZ
+
+    const offset = riding
+      ? new Vector3(-this.rideDir * (narrow ? 2.2 : 3.4), narrow ? 2.1 : 2.4, narrow ? -8 : -8.5)
       : diving
-        ? surface.z + 0.4
-          : this.z * 0.18 + waveZ * 0.82
-    const lookX = riding && lens
-      ? lens.lookX
+        ? new Vector3(0, 2.6, -6.2)
+        : new Vector3(narrow ? 0.15 : 0.45, landscape ? 2.2 : 2.05, narrow ? -5.6 : -6.4)
+    const lookOffset = riding
+      ? new Vector3(this.rideDir * (narrow ? 0.4 : 1.1), 0.45, 0)
       : diving
-        ? surface.x
-          : this.x
-    const lineupZ = Math.min(this.z - (narrow ? 5.4 : 6.8), waveZ - (narrow ? 14.5 : 17.2))
-    const rideZ = riding && lens
-      ? lens.z
-      : diving
-        ? surface.z - 6.2
-          : lineupZ
-    const target = new Vector3(
-      riding && lens ? lens.x : this.x + (narrow ? 0.15 : 0.45),
-      riding && lens ? lens.y : diving ? 2.8 : landscape ? 2.28 : narrow ? 2.05 : 2.15,
-      rideZ,
-    )
-    this.camera.position.lerp(target, snap ? 1 : 1 - Math.pow(riding ? 0.0004 : 0.0008, dt))
+        ? new Vector3(0, -0.15, 0.4)
+        : new Vector3(0, 0.6, 3.5)
+
+    const ease = snap ? 1 : 1 - Math.pow(0.02, dt)
+    this.camOffset.lerp(offset, ease)
+    this.lookOffset.lerp(lookOffset, ease)
+    // Height is eased on its own so chop under the board does not shake the view.
+    this.riderY = snap ? rider.y : this.riderY + (rider.y - this.riderY) * (1 - Math.pow(0.0005, dt))
+    const anchor = new Vector3(rider.x, this.riderY, rider.z)
+
+    this.camera.position.copy(anchor).add(this.camOffset)
     this.keepCameraClear(rideWave, riding)
+    // While paddling, rise just enough to see the rider over any water in the way.
+    const lift = riding ? 0 : this.sightLift(rider)
+    this.camLift = snap ? lift : this.camLift + (lift - this.camLift) * (1 - Math.pow(0.002, dt))
+    this.camera.position.y += this.camLift
     if (this.shake > 0) {
       this.camera.position.x += (Math.random() - 0.5) * this.shake
       this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.55
       this.keepCameraClear(rideWave, riding)
     }
-    this.look.lerp(
-      new Vector3(
-        lookX,
-        riding && lens ? lens.lookY : diving ? surface.y - 0.15 : narrow ? 1.2 : 1.35,
-        lookZ,
-      ),
-      snap ? 1 : 1 - Math.pow(0.001, dt),
-    )
+    this.look.copy(anchor).add(this.lookOffset)
     this.camera.lookAt(this.look)
     const targetFov = (riding ? (narrow ? 58 : 46) : narrow ? 56 : 48) + (landscape ? 6 : 0)
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 3)
     this.camera.updateProjectionMatrix()
   }
 
-  /** Channel camera, outside the thrown lip, looking back up the face at the rider. */
-  private rideLens(
-    surface: { x: number; y: number; z: number },
-    wave: LiveWave | null | undefined,
-    narrow: boolean,
-  ) {
-    const pitch = wave ? lipPitch(wave, surface.x - wave.peakX) : 0
-    const amp = wave ? wave.amp * Math.max(0.4, visualShoulder(wave, surface.x - wave.peakX)) : 0
-    const reach = wave ? lipThrow(wave, amp, pitch) : 0
-    const faceW = wave ? faceWidth(wave) : 8
-    // Stay in the trough, shoreward of the lip, far enough back that the rider and board stay in frame.
-    const side = narrow ? 2.8 : 4.4
-    const x = surface.x - this.rideDir * side
-    const lipClear = wave ? wave.crestZ - Math.max(reach, faceW * 0.35) - (narrow ? 7 : 8) : surface.z - 11
-    const z = Math.min(surface.z - (narrow ? 10 : 11), lipClear)
-    const water = oceanSurface(x, z, this.time, this.waves).y
-    return {
-      x,
-      y: Math.max(water + (narrow ? 2.6 : 3.1), surface.y + (narrow ? 1.7 : 2.15)),
-      z,
-      lookX: surface.x + this.rideDir * (narrow ? 0.4 : 1.2),
-      lookY: surface.y + 0.35,
-      lookZ: surface.z,
+  /** How far the lens must rise for the line to the rider to clear the water. */
+  private sightLift(rider: { x: number; y: number; z: number }) {
+    const cam = this.camera.position
+    let lift = 0
+    for (let t = 0.15; t < 0.8; t += 0.13) {
+      const x = cam.x + (rider.x - cam.x) * t
+      const z = cam.z + (rider.z - cam.z) * t
+      const lineY = cam.y + (rider.y + 0.5 - cam.y) * t
+      const water = oceanSurface(x, z, this.time, this.waves).y + 0.2
+      if (water > lineY) lift = Math.max(lift, (water - lineY) / (1 - t))
     }
+    return Math.min(lift, 6)
   }
 
   /** Keep the lens above the water. Ride camera stays in the channel, outside the lip. */
   private keepCameraClear(incoming: LiveWave | null | undefined, riding: boolean) {
     const cam = this.camera.position
-    if (incoming && !riding) {
-      const faceFront = incoming.crestZ - faceWidth(incoming) - incoming.amp * 0.55 - 8.5
-      if (cam.z > faceFront) cam.z = faceFront
-    }
     const waterY = oceanSurface(cam.x, cam.z, this.time, this.waves).y
     const floor = riding ? waterY + 1.05 : waterY + 1.35
     if (cam.y < floor) cam.y = floor
