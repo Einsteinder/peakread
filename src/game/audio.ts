@@ -24,7 +24,8 @@ export class OceanAudio {
       this.startSurf()
       this.startRush()
     }
-    if (this.ctx.state === 'suspended') await this.ctx.resume()
+    // Leaving the game can close the context while this is still pending.
+    if (this.ctx.state === 'suspended') await this.ctx.resume().catch(() => {})
   }
 
   setRush(amount: number) {

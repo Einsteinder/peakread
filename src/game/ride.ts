@@ -13,7 +13,7 @@ export type RideInput = {
   thrust: number
 }
 
-function lerpAngle(from: number, to: number, t: number) {
+export function lerpAngle(from: number, to: number, t: number) {
   let delta = to - from
   while (delta > Math.PI) delta -= Math.PI * 2
   while (delta < -Math.PI) delta += Math.PI * 2

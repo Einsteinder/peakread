@@ -1,11 +1,7 @@
 import {
   BackSide,
-  BufferAttribute,
-  BufferGeometry,
   CanvasTexture,
   DirectionalLight,
-  DoubleSide,
-  Float32BufferAttribute,
   Fog,
   Group,
   HemisphereLight,
@@ -13,14 +9,12 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  MeshDepthMaterial,
   MeshStandardMaterial,
   NoToneMapping,
   Object3D,
   PCFShadowMap,
   PMREMGenerator,
   PerspectiveCamera,
-  RGBADepthPacking,
   SRGBColorSpace,
   Scene,
   ShaderMaterial,
@@ -36,9 +30,9 @@ import { OceanAudio } from './audio'
 import { PLAY_X, PLAY_Z_MAX, PLAY_Z_MIN, guideBound, spawnCrestZ } from './bounds'
 import { closeoutSmartPass, closeoutWipes, holdingOutside } from './closeout'
 import { DIVE_CLEAR, DIVE_COOLDOWN, DIVE_DURATION, LATE_DIVE_GRACE, diveClearsWhitewater } from './duck'
-import { stepRide } from './ride'
+import { lerpAngle, stepRide } from './ride'
 import { integrateSwell } from './swell'
-import { breakerOrigin, breakerSpan, faceSample, faceWidth, lipPitch, lipThrow, loftPoint, visualShoulder } from './breaker'
+import { faceWidth, lipPitch, lipThrow, loftPoint, visualShoulder } from './breaker'
 import {
   createLipCurtain,
   createSprayField,
@@ -48,9 +42,9 @@ import {
 } from './spray'
 import { buildCoast } from './coast'
 import { makeOceanGeometry } from './oceanMesh'
-import { isConstrainedView, needsSafeRenderer, viewportSize } from './device'
+import { isConstrainedView, needsSafeRenderer, releaseContext, viewportSize } from './device'
 import { createPostFx, type PostFx } from './postfx'
-import { lipFragment, lipVertex, skyFragment, skyVertex, waterFragment, waterVertex } from './shaders'
+import { skyFragment, skyVertex, waterFragment, waterVertex } from './shaders'
 import { buildSurferRig, type SurferRig } from './surferRig'
 import {
   BREAK_Z,
@@ -58,7 +52,6 @@ import {
   LINEUP_Z,
   SPAWN_Z,
   baseAmp,
-  brokenAlong,
   chopDisp,
   dailyKinds,
   isOpenShoulder,
@@ -141,9 +134,6 @@ type RiderState = 'paddle' | 'ride' | 'wipeout' | 'debrief'
 
 const MAX_WAVES = 4
 const SUN_DIR = new Vector3(0.58, 0.62, -0.28).normalize()
-const LIP_X = 176
-const LIP_Y = 96
-const LIP_SHELLS = 2
 const PADDLE_X = PLAY_X
 const PADDLE_Z_MIN = PLAY_Z_MIN
 const PADDLE_Z_MAX = PLAY_Z_MAX
@@ -159,11 +149,6 @@ export class SurferGame {
   private coast = new Group()
   private water: Mesh
   private material: ShaderMaterial
-  private lip: Mesh
-  private lipBreak: Float32Array
-  private lipShow: Float32Array
-  private lipFace: Float32Array
-  private lipBand: Float32Array
   private post: PostFx
   private sunLight: DirectionalLight
   private envMap: Texture | null = null
@@ -181,8 +166,6 @@ export class SurferGame {
   private lipSpray: SprayField
   private mist: SprayField
   private curtain: ReturnType<typeof createLipCurtain>
-  private wake: Mesh
-  private wakePts: Vector3[] = []
   private reflectTarget = new WebGLRenderTarget(512, 288, { type: UnsignedByteType, samples: 0 })
   private reflectCam = new PerspectiveCamera(52, 16 / 9, 0.1, 420)
   private reflectMatrix = new Matrix4()
@@ -383,49 +366,6 @@ export class SurferGame {
     this.water = new Mesh(geometry, this.material)
     this.scene.add(this.water)
 
-    const lipCount = (LIP_X + 1) * (LIP_Y + 1) * LIP_SHELLS
-    const lipGeo = new BufferGeometry()
-    lipGeo.setAttribute('position', new BufferAttribute(new Float32Array(lipCount * 3), 3))
-    lipGeo.setAttribute('uv', new BufferAttribute(new Float32Array(lipCount * 2), 2))
-    lipGeo.setAttribute('normal', new BufferAttribute(new Float32Array(lipCount * 3), 3))
-    this.lipBreak = new Float32Array(lipCount)
-    lipGeo.setAttribute('aBreak', new BufferAttribute(this.lipBreak, 1))
-    this.lipShow = new Float32Array(lipCount)
-    lipGeo.setAttribute('aShow', new BufferAttribute(this.lipShow, 1))
-    this.lipFace = new Float32Array(lipCount)
-    lipGeo.setAttribute('aFace', new BufferAttribute(this.lipFace, 1))
-    this.lipBand = new Float32Array(lipCount)
-    lipGeo.setAttribute('aLip', new BufferAttribute(this.lipBand, 1))
-    lipGeo.setIndex(this.lipIndices())
-    this.lip = new Mesh(
-      lipGeo,
-      new ShaderMaterial({
-        uniforms: {
-          uTime: { value: 0 },
-          uSunDir: { value: SUN_DIR.clone() },
-          uCameraPos: { value: new Vector3() },
-          uShadowMap: { value: null },
-          uShadowMatrix: { value: new Matrix4() },
-          uShadowOn: { value: 0 },
-          uShadowMapSize: { value: new Vector2(2048, 2048) },
-        },
-        vertexShader: lipVertex,
-        fragmentShader: lipFragment,
-        transparent: false,
-        depthWrite: true,
-        side: DoubleSide,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -2,
-      }),
-    )
-    this.lip.frustumCulled = false
-    this.lip.castShadow = true
-    this.lip.receiveShadow = true
-    this.lip.customDepthMaterial = new MeshDepthMaterial({ depthPacking: RGBADepthPacking })
-    this.lip.renderOrder = 1
-    this.scene.add(this.lip)
-
     this.coast = buildCoast()
     this.scene.add(this.coast)
     this.buildSurfer()
@@ -451,19 +391,6 @@ export class SurferGame {
     this.scene.add(this.mist.mesh)
     this.curtain = createLipCurtain()
     this.scene.add(this.curtain.mesh)
-
-    this.wake = new Mesh(
-      new BufferGeometry(),
-      new MeshBasicMaterial({
-        color: 0xd7efe8,
-        transparent: true,
-        opacity: 0.0,
-        depthWrite: false,
-        side: DoubleSide,
-      }),
-    )
-    this.wake.frustumCulled = false
-    this.scene.add(this.wake)
 
     this.bind()
     this.resize()
@@ -525,15 +452,13 @@ export class SurferGame {
     cancelAnimationFrame(this.raf)
     this.unbind()
     this.audio.dispose()
-    this.renderer.dispose()
     this.post.dispose()
+    this.renderer.dispose()
+    releaseContext(this.renderer, this.canvas)
     this.envMap?.dispose()
     this.sunLight.shadow.map?.dispose()
     this.material.dispose()
     this.water.geometry.dispose()
-    this.lip.geometry.dispose()
-    ;(this.lip.material as Material).dispose()
-    this.lip.customDepthMaterial?.dispose()
     this.sky.geometry.dispose()
     ;(this.sky.material as Material).dispose()
     this.disposeObject(this.coast)
@@ -549,8 +474,6 @@ export class SurferGame {
     this.curtain.mesh.geometry.dispose()
     ;(this.curtain.mesh.material as Material).dispose()
     this.sprayMapTex.dispose()
-    this.wake.geometry.dispose()
-    ;(this.wake.material as Material).dispose()
     this.reflectTarget.dispose()
     const host = window as Window & { __peakread?: { owner?: SurferGame } }
     if (host.__peakread?.owner === this) delete host.__peakread
@@ -708,11 +631,10 @@ export class SurferGame {
     } catch {
       this.renderer.shadowMap.enabled = false
       this.material.uniforms.uShadowOn.value = 0
-      ;(this.lip.material as ShaderMaterial).uniforms.uShadowOn.value = 0
       return
     }
     const gl = this.renderer.getContext()
-    const materials = [this.material, this.lip.material as ShaderMaterial, this.sky.material as ShaderMaterial]
+    const materials = [this.material, this.sky.material as ShaderMaterial]
     const failed = materials.some((material) => {
       const program = (this.renderer.properties.get(material) as { currentProgram?: { program?: WebGLProgram } }).currentProgram?.program
       return program != null && !gl.getProgramParameter(program, gl.LINK_STATUS)
@@ -720,37 +642,12 @@ export class SurferGame {
     if (failed) {
       this.renderer.shadowMap.enabled = false
       this.material.uniforms.uShadowOn.value = 0
-      ;(this.lip.material as ShaderMaterial).uniforms.uShadowOn.value = 0
     }
   }
 
   private narrowView() {
     const { width, height } = viewportSize(this.canvas)
     return this.constrained || width < 760 || height < 520
-  }
-
-  private lipIndices() {
-    const cols = LIP_X + 1
-    const rows = LIP_Y + 1
-    const indices: number[] = []
-    for (let shell = 0; shell < LIP_SHELLS; shell += 1) {
-      const base = shell * cols * rows
-      const lipRow = Math.round(LIP_Y * 0.56)
-      for (let row = 0; row < LIP_Y; row += 1) {
-        // The heightfield is the ride face. The loft mesh only indexes the thrown crest.
-        if (row < lipRow) continue
-        if (shell === 1 && row < lipRow) continue
-        for (let col = 0; col < LIP_X; col += 1) {
-          const a = base + row * cols + col
-          const b = a + 1
-          const c = a + cols
-          const d = c + 1
-          if (shell === 0) indices.push(a, c, b, b, c, d)
-          else indices.push(a, b, c, b, d, c)
-        }
-      }
-    }
-    return indices
   }
 
   private buildSurfer() {
@@ -764,6 +661,7 @@ export class SurferGame {
   private bind() {
     window.addEventListener('keydown', this.onKeyDown)
     window.addEventListener('keyup', this.onKeyUp)
+    window.addEventListener('blur', this.releaseInput)
     window.addEventListener('resize', this.resize)
     window.addEventListener('orientationchange', this.resize)
     window.visualViewport?.addEventListener('resize', this.resize)
@@ -773,13 +671,29 @@ export class SurferGame {
   private unbind() {
     window.removeEventListener('keydown', this.onKeyDown)
     window.removeEventListener('keyup', this.onKeyUp)
+    window.removeEventListener('blur', this.releaseInput)
     window.removeEventListener('resize', this.resize)
     window.removeEventListener('orientationchange', this.resize)
     window.visualViewport?.removeEventListener('resize', this.resize)
     this.canvas.removeEventListener('pointerdown', this.onPointerDown)
   }
 
+  /** A key released while the page is unfocused never sends keyup. */
+  private releaseInput = () => {
+    this.keys.clear()
+    this.shiftHeld = false
+    this.jHeld = false
+    this.paddleHeld = false
+    this.stick.x = 0
+    this.stick.y = 0
+  }
+
   private onKeyDown = (event: KeyboardEvent) => {
+    // Leave browser shortcuts such as Ctrl+R and Cmd+W alone.
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      if (event.key === 'Meta') this.releaseInput()
+      return
+    }
     const key = event.key === ' ' ? ' ' : event.key.toLowerCase()
     const code = event.code
     if (
@@ -864,8 +778,6 @@ export class SurferGame {
       remaining -= dt
     }
     this.syncUniforms()
-    this.updateLip()
-    this.updateWake()
     this.updateSunScreen()
     this.post.setTime(this.time)
     if (!this.safeGpu) this.renderReflection()
@@ -906,11 +818,6 @@ export class SurferGame {
       this.material.uniforms.uShadowMatrix.value.copy(shadow.matrix)
       this.material.uniforms.uShadowOn.value = 1
       this.material.uniforms.uShadowMapSize.value.set(shadow.mapSize.x, shadow.mapSize.y)
-      const lipMat = this.lip.material as ShaderMaterial
-      lipMat.uniforms.uShadowMap.value = shadowMap
-      lipMat.uniforms.uShadowMatrix.value.copy(shadow.matrix)
-      lipMat.uniforms.uShadowOn.value = 1
-      lipMat.uniforms.uShadowMapSize.value.set(shadow.mapSize.x, shadow.mapSize.y)
     }
   }
 
@@ -923,19 +830,16 @@ export class SurferGame {
     this.reflectCam.lookAt(this.look.x, waterY * 2 - this.look.y, this.look.z)
     this.reflectCam.updateMatrixWorld()
     this.reflectCam.updateProjectionMatrix()
-    const lipWas = this.lip.visible
     const shadowWas = this.material.uniforms.uShadowOn.value
     const reflectWas = this.material.uniforms.uReflectOn.value
     this.material.uniforms.uShadowOn.value = 0
     this.material.uniforms.uReflectOn.value = 0
     this.water.visible = false
-    this.lip.visible = false
     this.renderer.setRenderTarget(this.reflectTarget)
     this.renderer.clear()
     this.renderer.render(this.scene, this.reflectCam)
     this.renderer.setRenderTarget(null)
     this.water.visible = true
-    this.lip.visible = lipWas
     this.material.uniforms.uShadowOn.value = shadowWas
     this.material.uniforms.uReflectOn.value = reflectWas
     this.reflectMatrix.multiplyMatrices(this.reflectCam.projectionMatrix, this.reflectCam.matrixWorldInverse)
@@ -1328,7 +1232,7 @@ export class SurferGame {
     if (this.kickTimer > 0) {
       this.kickTimer = Math.max(0, this.kickTimer - dt)
       this.vz += 9.5 * dt
-      this.heading += (Math.PI - this.heading) * Math.min(1, dt * 6)
+      this.heading = lerpAngle(this.heading, Math.PI, Math.min(1, dt * 6))
       if (this.kickTimer <= 0) {
         this.finishRide(true)
         return
@@ -1722,36 +1626,6 @@ export class SurferGame {
     syncSpray(this.spray)
   }
 
-  private updateWake() {
-    const surface = oceanSurface(this.x, this.z, this.time, this.waves)
-    const speed = Math.hypot(this.vx, this.vz)
-    if (speed > 0.45) {
-      this.wakePts.unshift(new Vector3(surface.x, surface.y + 0.04, surface.z))
-      if (this.wakePts.length > 28) this.wakePts.pop()
-    } else if (this.wakePts.length) {
-      this.wakePts.pop()
-    }
-    const positions: number[] = []
-    for (let i = 0; i < this.wakePts.length - 1; i += 1) {
-      const a = this.wakePts[i]
-      const b = this.wakePts[i + 1]
-      const dir = new Vector3().subVectors(b, a)
-      const side = new Vector3(-dir.z, 0, dir.x).normalize().multiplyScalar(0.16 + i * 0.012)
-      positions.push(a.x + side.x, a.y, a.z + side.z, a.x - side.x, a.y, a.z - side.z)
-      positions.push(b.x + side.x, b.y, b.z + side.z, b.x - side.x, b.y, b.z - side.z)
-    }
-    const geo = this.wake.geometry
-    geo.setAttribute('position', new Float32BufferAttribute(positions, 3))
-    const indices: number[] = []
-    for (let i = 0; i < Math.max(0, this.wakePts.length - 1); i += 1) {
-      const o = i * 4
-      indices.push(o, o + 1, o + 2, o + 1, o + 3, o + 2)
-    }
-    geo.setIndex(indices)
-    this.wake.visible = false
-    ;(this.wake.material as MeshBasicMaterial).opacity = 0
-  }
-
   private updateSpray(field: SprayField, dt: number, fade: number) {
     for (let i = 0; i < field.count; i += 1) {
       if (field.alpha[i] <= 0.02) continue
@@ -1833,118 +1707,6 @@ export class SurferGame {
       }
     }
     syncSpray(this.mist)
-  }
-
-  private updateLip() {
-    const wave = this.waves.find((item) => item.active && item.jack > 0.18)
-    const material = this.lip.material as ShaderMaterial
-    material.uniforms.uTime.value = this.time
-    material.uniforms.uCameraPos.value.copy(this.camera.position)
-    if (!wave || this.state === 'wipeout') {
-      this.lip.visible = false
-      return
-    }
-    // The loft still sheets over the ride wall, so the heightfield stays the only drawn face.
-    this.lip.visible = false
-    const pos = this.lip.geometry.getAttribute('position') as BufferAttribute
-    const uv = this.lip.geometry.getAttribute('uv') as BufferAttribute
-    const brkAttr = this.lip.geometry.getAttribute('aBreak') as BufferAttribute
-    const showAttr = this.lip.geometry.getAttribute('aShow') as BufferAttribute
-    const faceAttr = this.lip.geometry.getAttribute('aFace') as BufferAttribute
-    const lipAttr = this.lip.geometry.getAttribute('aLip') as BufferAttribute
-    const cols = LIP_X + 1
-    const rows = LIP_Y + 1
-    const span = breakerSpan(wave)
-    const origin = breakerOrigin(wave)
-    for (let shell = 0; shell < LIP_SHELLS; shell += 1) {
-      const inset = shell === 0 ? 0 : 1
-      for (let row = 0; row < rows; row += 1) {
-        const v = row / LIP_Y
-        for (let col = 0; col < cols; col += 1) {
-          const u = col / LIP_X
-          const x = origin + u * span
-          const dx = x - wave.peakX
-          const env = Math.max(0.04, visualShoulder(wave, dx))
-          const along = brokenAlong(dx, wave)
-          const lipBand = v >= 0.56
-          const loft = loftPoint(wave, x, v, inset > 0 && lipBand ? 1 : 0)
-          const chop = chopDisp(loft.x, loft.z, this.time)
-          const index = shell * cols * rows + row * cols + col
-          const edge = Math.min(1, Math.max(0, u / 0.22), Math.max(0, (1 - u) / 0.22))
-          const backFade = v < 0.06 ? Math.min(1, v / 0.06) : 1
-          const frontFade = 1
-          const chopScale = lipBand ? 0.18 : 0.26
-          let y = loft.y
-          if (lipBand && inset === 0 && v < 0.62) {
-            const root = faceSample(wave, loft.x, wave.crestZ)
-            if (root != null) y = root * 0.35 + loft.y * 0.65
-          }
-          pos.setXYZ(index, loft.x + chop.x * chopScale, chop.y * chopScale + y, loft.z + chop.z * chopScale)
-          uv.setXY(index, u, v)
-          brkAttr.setX(index, Math.max(along, wave.breakT * 0.45) * env)
-          faceAttr.setX(index, loft.face)
-          lipAttr.setX(index, loft.lip)
-          const pitch = lipPitch(wave, dx)
-          // Keep the pitching crest. Fade the lower throw before it sheets over the ride face.
-          const lipT = lipBand ? (v - 0.56) / 0.44 : 1
-          const curl = lipBand ? 1 - Math.min(1, Math.max(0, (lipT - 0.16) / 0.18)) : 0
-          const lipShow = lipBand ? Math.min(1, Math.max(0, (pitch - 0.04) / 0.16)) * Math.min(1, Math.max(0, (wave.breakT - 0.02) / 0.14)) * curl * curl * (3 - 2 * curl) : 0
-          const shoulderFade = Math.min(1, Math.max(0, (env - 0.04) / 0.22))
-          showAttr.setX(index, shell === 1 && !lipBand ? 0 : shoulderFade * edge * backFade * frontFade * Math.min(1, (wave.jack - 0.02) * 2.4) * lipShow)
-        }
-      }
-    }
-    pos.needsUpdate = true
-    uv.needsUpdate = true
-    brkAttr.needsUpdate = true
-    showAttr.needsUpdate = true
-    faceAttr.needsUpdate = true
-    lipAttr.needsUpdate = true
-    this.writeLipNormals(pos, cols, rows)
-    const normals = this.lip.geometry.getAttribute('normal') as BufferAttribute
-    // The rideable shell must face upward so the wave is lit as water, not a dark underside.
-    let up = 0
-    const bodyRows = Math.round(rows * 0.4)
-    for (let row = 0; row < bodyRows; row += 1) {
-      for (let col = 0; col < cols; col += 8) {
-        up += normals.getY(row * cols + col)
-      }
-    }
-    if (up < 0) {
-      for (let i = 0; i < cols * rows; i += 1) {
-        normals.setXYZ(i, -normals.getX(i), -normals.getY(i), -normals.getZ(i))
-      }
-      normals.needsUpdate = true
-    }
-  }
-
-  private writeLipNormals(pos: BufferAttribute, cols: number, rows: number) {
-    const normals = this.lip.geometry.getAttribute('normal') as BufferAttribute
-    for (let shell = 0; shell < LIP_SHELLS; shell += 1) {
-      const base = shell * cols * rows
-      const sign = shell === 0 ? 1 : -1
-      for (let row = 0; row < rows; row += 1) {
-        for (let col = 0; col < cols; col += 1) {
-          const i = base + row * cols + col
-          const left = base + row * cols + Math.max(0, col - 1)
-          const right = base + row * cols + Math.min(cols - 1, col + 1)
-          const up = base + Math.min(rows - 1, row + 1) * cols + col
-          const prev = base + Math.max(0, row - 1) * cols + col
-          const tx = pos.getX(right) - pos.getX(left)
-          const ty = pos.getY(right) - pos.getY(left)
-          const tz = pos.getZ(right) - pos.getZ(left)
-          const bx = pos.getX(up) - pos.getX(prev)
-          const by = pos.getY(up) - pos.getY(prev)
-          const bz = pos.getZ(up) - pos.getZ(prev)
-          let nx = ty * bz - tz * by
-          let ny = tz * bx - tx * bz
-          let nz = tx * by - ty * bx
-          const len = Math.hypot(nx, ny, nz) || 1
-          normals.setXYZ(i, (nx / len) * sign, (ny / len) * sign, (nz / len) * sign)
-        }
-      }
-    }
-    normals.needsUpdate = true
   }
 
   private syncUniforms() {

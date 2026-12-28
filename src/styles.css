@@ -270,7 +270,7 @@ button { font: inherit; cursor: pointer; }
   letter-spacing: 0.04em;
 }
 
-.hud-menu { position: relative; }
+.hud-menu { position: relative; margin-left: auto; }
 .hud-menu-panel {
   position: absolute;
   right: 0;

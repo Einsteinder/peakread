@@ -4,7 +4,7 @@ import { faceSample, loftPoint } from '../src/game/breaker'
 import { closeoutSmartPass, closeoutWipes, holdingOutside } from '../src/game/closeout'
 import { lineupForward, screenMove } from '../src/game/controls'
 import { DIVE_CLEAR, LATE_DIVE_GRACE, diveClearsWhitewater, lateDiveWindow } from '../src/game/duck'
-import { stepRide } from '../src/game/ride'
+import { lerpAngle, stepRide } from '../src/game/ride'
 import { swellVelocity } from '../src/game/swell'
 import {
   LINEUP_Z,
@@ -395,5 +395,13 @@ describe('Z bounds', () => {
     expect(spawnCrestZ(56, SPAWN_Z)).toBeLessThanOrEqual(SPAWN_Z_MAX)
     expect(spawnCrestZ(64, SPAWN_Z)).toBeLessThanOrEqual(SPAWN_Z_MAX)
     expect(spawnCrestZ(64, SPAWN_Z)).toBeGreaterThan(64)
+  })
+})
+
+describe('kick-out turn', () => {
+  it('turns a left-hander toward the sea the short way', () => {
+    const next = lerpAngle(-2.52, Math.PI, 0.5)
+    expect(next).toBeLessThan(-2.52)
+    expect(next).toBeGreaterThan(-Math.PI)
   })
 })

@@ -40,3 +40,13 @@ export function canUseComposer(renderer: WebGLRenderer) {
   const floatColor = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')
   return Boolean(floatColor)
 }
+
+/**
+ * Browsers cap live WebGL contexts. Drop ours once its canvas has left the page.
+ * The delay keeps a canvas that React remounts in place usable.
+ */
+export function releaseContext(renderer: WebGLRenderer, canvas: HTMLCanvasElement) {
+  window.setTimeout(() => {
+    if (!canvas.isConnected) renderer.forceContextLoss()
+  }, 0)
+}

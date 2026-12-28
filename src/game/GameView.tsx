@@ -97,6 +97,21 @@ export function GameView({
     return () => window.clearTimeout(timer)
   }, [toast])
 
+  // The debrief removes the touch controls, so their pointerup never arrives.
+  const debriefing = hud.debrief !== null
+  const [wasDebriefing, setWasDebriefing] = useState(false)
+  if (debriefing !== wasDebriefing) {
+    setWasDebriefing(debriefing)
+    setStick({ x: 0, y: 0 })
+    setHeld(null)
+  }
+
+  useEffect(() => {
+    if (!debriefing) return
+    gameRef.current?.setStick(0, 0)
+    gameRef.current?.setPaddle(false)
+  }, [debriefing])
+
   const debrief = hud.debrief
   const riding = hud.riding
 
@@ -114,7 +129,7 @@ export function GameView({
       <div className="game-hud">
         <div className="hud-top">
           <p className="status-line">
-            {copy.wave[lang]} {hud.wave}/{hud.total} · {copy.flow[lang]} {hud.score}
+            {copy.wave[lang]} {hud.wave}{mode === 'daily' ? `/${hud.total}` : ''} · {copy.flow[lang]} {hud.score}
           </p>
           <div className="hud-menu">
             <button type="button" className="hud-chip menu-toggle" onClick={() => setMenuOpen((open) => !open)}>

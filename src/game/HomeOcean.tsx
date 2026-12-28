@@ -20,7 +20,7 @@ import {
   WebGLRenderTarget,
 } from 'three'
 import { buildCoast } from './coast'
-import { isConstrainedView, needsSafeRenderer, viewportSize } from './device'
+import { isConstrainedView, needsSafeRenderer, releaseContext, viewportSize } from './device'
 import { makeOceanGeometry } from './oceanMesh'
 import { createPostFx } from './postfx'
 import { skyFragment, skyVertex, waterFragment, waterVertex } from './shaders'
@@ -46,12 +46,18 @@ export function HomeOcean() {
       canvas.getContext('webgl', contextAttrs)
     if (!context) return
 
-    const renderer = new WebGLRenderer({
-      canvas,
-      context,
-      antialias: !safeGpu,
-      powerPreference: contextAttrs.powerPreference,
-    })
+    let renderer: WebGLRenderer
+    try {
+      renderer = new WebGLRenderer({
+        canvas,
+        context,
+        antialias: !safeGpu,
+        powerPreference: contextAttrs.powerPreference,
+      })
+    } catch {
+      // The backdrop is decoration; the menu must still load without it.
+      return
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, constrained ? 1 : 1.1))
     renderer.outputColorSpace = SRGBColorSpace
     renderer.toneMapping = NoToneMapping
@@ -217,6 +223,7 @@ export function HomeOcean() {
       post.dispose()
       envTarget?.dispose()
       renderer.dispose()
+      releaseContext(renderer, canvas)
       water.geometry.dispose()
       ;(water.material as ShaderMaterial).dispose()
       sky.geometry.dispose()
@@ -224,6 +231,7 @@ export function HomeOcean() {
       coast.traverse((child) => {
         const mesh = child as Mesh
         mesh.geometry?.dispose()
+        for (const material of [mesh.material].flat()) material?.dispose()
       })
     }
   }, [])
