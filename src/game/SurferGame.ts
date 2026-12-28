@@ -30,7 +30,7 @@ import { DIVE_CLEAR, DIVE_COOLDOWN, DIVE_DURATION, LATE_DIVE_GRACE, diveClearsWh
 import { lerpAngle, stepRide } from './ride'
 import { behindPeak, judgePump } from './rules'
 import { integrateSwell } from './swell'
-import { lipPitch, lipThrow, loftPoint, visualShoulder } from './breaker'
+import { loftPoint } from './breaker'
 import {
   createLipCurtain,
   createSprayField,
@@ -1445,16 +1445,14 @@ export class SurferGame {
    * offset from them is eased, so it never trails behind or drifts off with the wave.
    */
   private updateCamera(dt: number, snap = false) {
-    const incoming = this.waves.find((wave) => wave.active && (!wave.resolved || wave.amp > 0.6))
     const riding = this.state === 'ride'
     const diving = this.diveTimer > 0
     const narrow = this.narrowView()
     const landscape = this.camera.aspect > 1.35 && viewportSize(this.canvas).height < 520
     const rider = oceanSurface(this.x, this.z, this.time, this.waves)
-    const rideWave = this.rideWave ?? incoming
 
     const offset = riding
-      ? new Vector3(-this.rideDir * (narrow ? 2.2 : 3.4), narrow ? 2.1 : 2.4, narrow ? -8 : -8.5)
+      ? new Vector3(-this.rideDir * (narrow ? 1.6 : 2.4), narrow ? 1.8 : 2, narrow ? -5.1 : -6)
       : diving
         ? new Vector3(0, 2.6, -6.2)
         : new Vector3(narrow ? 0.15 : 0.45, landscape ? 2.2 : 2.05, narrow ? -5.6 : -6.4)
@@ -1472,21 +1470,37 @@ export class SurferGame {
     const anchor = new Vector3(rider.x, this.riderY, rider.z)
 
     this.camera.position.copy(anchor).add(this.camOffset)
-    this.keepCameraClear(rideWave, riding)
+    this.keepCameraClear(riding)
     // While paddling, rise just enough to see the rider over any water in the way.
     const lift = riding ? 0 : this.sightLift(rider)
     this.camLift = snap ? lift : this.camLift + (lift - this.camLift) * (1 - Math.pow(0.002, dt))
     this.camera.position.y += this.camLift
+    this.holdDistance(anchor)
     if (this.shake > 0) {
       this.camera.position.x += (Math.random() - 0.5) * this.shake
       this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.55
-      this.keepCameraClear(rideWave, riding)
+      this.keepCameraClear(riding)
+      this.holdDistance(anchor)
     }
     this.look.copy(anchor).add(this.lookOffset)
     this.camera.lookAt(this.look)
-    const targetFov = (riding ? (narrow ? 58 : 46) : narrow ? 56 : 48) + (landscape ? 6 : 0)
+    const targetFov = (narrow ? 56 : 48) + (landscape ? 6 : 0)
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 3)
     this.camera.updateProjectionMatrix()
+  }
+
+  /**
+   * Water clearance may raise the lens, but never push it further from the rider:
+   * any extra height is paid for by coming in closer over the ground.
+   */
+  private holdDistance(anchor: Vector3) {
+    const reach = this.camOffset.length()
+    const away = this.camera.position.clone().sub(anchor)
+    if (away.length() <= reach) return
+    const up = Math.min(away.y, reach * 0.75)
+    const flat = Math.hypot(away.x, away.z) || 1
+    const scale = Math.sqrt(reach * reach - up * up) / flat
+    this.camera.position.set(anchor.x + away.x * scale, anchor.y + up, anchor.z + away.z * scale)
   }
 
   /** How far the lens must rise for the line to the rider to clear the water. */
@@ -1503,23 +1517,12 @@ export class SurferGame {
     return Math.min(lift, 6)
   }
 
-  /** Keep the lens above the water. Ride camera stays in the channel, outside the lip. */
-  private keepCameraClear(incoming: LiveWave | null | undefined, riding: boolean) {
+  /** Keep the lens above the water. */
+  private keepCameraClear(riding: boolean) {
     const cam = this.camera.position
     const waterY = oceanSurface(cam.x, cam.z, this.time, this.waves).y
     const floor = riding ? waterY + 1.05 : waterY + 1.35
     if (cam.y < floor) cam.y = floor
-    if (riding && incoming) {
-      const dx = cam.x - incoming.peakX
-      const pitch = lipPitch(incoming, dx)
-      const amp = incoming.amp * Math.max(0.35, visualShoulder(incoming, dx))
-      const reach = lipThrow(incoming, amp, pitch)
-      const lipZ = incoming.crestZ - reach - 1.6
-      if (cam.z > lipZ) cam.z = lipZ
-      const faceY = oceanSurface(cam.x, cam.z, this.time, this.waves).y
-      // Stay just above the local water. Lifting to the rider's height looks down onto the back of the wave.
-      if (cam.y < faceY + 0.9) cam.y = faceY + 0.9
-    }
   }
 
   private buildBubbles() {
