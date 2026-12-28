@@ -13,17 +13,20 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshDepthMaterial,
   MeshStandardMaterial,
   NoToneMapping,
   Object3D,
   PCFShadowMap,
   PMREMGenerator,
   PerspectiveCamera,
+  RGBADepthPacking,
   SRGBColorSpace,
   Scene,
   ShaderMaterial,
   SphereGeometry,
   Texture,
+  UnsignedByteType,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -45,6 +48,7 @@ import {
 } from './spray'
 import { buildCoast } from './coast'
 import { makeOceanGeometry } from './oceanMesh'
+import { isConstrainedView, needsSafeRenderer, viewportSize } from './device'
 import { createPostFx, type PostFx } from './postfx'
 import { lipFragment, lipVertex, skyFragment, skyVertex, waterFragment, waterVertex } from './shaders'
 import { buildSurferRig, type SurferRig } from './surferRig'
@@ -179,7 +183,7 @@ export class SurferGame {
   private curtain: ReturnType<typeof createLipCurtain>
   private wake: Mesh
   private wakePts: Vector3[] = []
-  private reflectTarget = new WebGLRenderTarget(512, 288)
+  private reflectTarget = new WebGLRenderTarget(512, 288, { type: UnsignedByteType, samples: 0 })
   private reflectCam = new PerspectiveCamera(52, 16 / 9, 0.1, 420)
   private reflectMatrix = new Matrix4()
   private audio = new OceanAudio()
@@ -230,6 +234,8 @@ export class SurferGame {
   private hudClock = 0
   private paddleClock = 0
   private canvas: HTMLCanvasElement
+  private constrained = false
+  private safeGpu = false
   private look = new Vector3()
   private logs: WaveLog[] = []
   private debrief: WaveLog | null = null
@@ -268,17 +274,25 @@ export class SurferGame {
       }
     }
 
-    const context = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' })
-      ?? canvas.getContext('webgl', { antialias: true, powerPreference: 'high-performance' })
+    this.constrained = isConstrainedView()
+    this.safeGpu = needsSafeRenderer()
+    const contextAttrs: WebGLContextAttributes = {
+      antialias: !this.safeGpu,
+      alpha: false,
+      powerPreference: this.safeGpu ? 'default' : 'high-performance',
+    }
+    const context = canvas.getContext('webgl2', contextAttrs)
+      ?? canvas.getContext('webgl', contextAttrs)
     if (!context) throw new Error('WebGL unavailable')
-    this.renderer = new WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, window.innerWidth < 760 ? 1 : 1.15))
+    this.renderer = new WebGLRenderer({ canvas, context, antialias: !this.safeGpu, powerPreference: contextAttrs.powerPreference })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.constrained ? 1 : 1.15))
     this.renderer.setClearColor(0x8aa8ae, 1)
     this.renderer.outputColorSpace = SRGBColorSpace
     this.renderer.toneMapping = NoToneMapping
     this.renderer.toneMappingExposure = 1.12
-    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.enabled = !this.safeGpu
     this.renderer.shadowMap.type = PCFShadowMap
+    this.renderer.debug.checkShaderErrors = true
 
     this.camera = new PerspectiveCamera(50, 1, 0.1, 420)
     this.camera.position.set(1.2, 2.4, LINEUP_Z - 7.6)
@@ -299,8 +313,8 @@ export class SurferGame {
     this.scene.add(cliffFill)
     this.sunLight = new DirectionalLight(0xffe0b0, 3.8)
     this.sunLight.position.copy(SUN_DIR).multiplyScalar(78)
-    this.sunLight.castShadow = true
-    const shadowRes = window.innerWidth < 760 ? 1024 : 2048
+    this.sunLight.castShadow = !this.safeGpu
+    const shadowRes = this.constrained ? 1024 : 2048
     this.sunLight.shadow.mapSize.set(shadowRes, shadowRes)
     this.sunLight.shadow.camera.near = 2
     this.sunLight.shadow.camera.far = 180
@@ -327,7 +341,7 @@ export class SurferGame {
     this.scene.add(this.sky)
     this.buildEnvironment()
 
-    const mobile = window.innerWidth < 760
+    const mobile = this.constrained
     const segmentsX = mobile ? 140 : 220
     const segmentsZ = mobile ? 160 : 250
     const geometry = makeOceanGeometry(segmentsX, segmentsZ)
@@ -408,6 +422,7 @@ export class SurferGame {
     this.lip.frustumCulled = false
     this.lip.castShadow = true
     this.lip.receiveShadow = true
+    this.lip.customDepthMaterial = new MeshDepthMaterial({ depthPacking: RGBADepthPacking })
     this.lip.renderOrder = 1
     this.scene.add(this.lip)
 
@@ -415,7 +430,8 @@ export class SurferGame {
     this.scene.add(this.coast)
     this.buildSurfer()
     this.scene.add(this.surfer)
-    this.post = createPostFx(this.renderer, this.scene, this.camera, mobile)
+    this.post = createPostFx(this.renderer, this.scene, this.camera, this.safeGpu)
+    this.guardShaders()
 
     this.sprayMapTex = makeSprayTexture()
     this.spray = createSprayField(360, this.sprayMapTex, 0xf4fbf8, false)
@@ -517,6 +533,7 @@ export class SurferGame {
     this.water.geometry.dispose()
     this.lip.geometry.dispose()
     ;(this.lip.material as Material).dispose()
+    this.lip.customDepthMaterial?.dispose()
     this.sky.geometry.dispose()
     ;(this.sky.material as Material).dispose()
     this.disposeObject(this.coast)
@@ -666,18 +683,50 @@ export class SurferGame {
   }
 
   private buildEnvironment() {
-    const pmrem = new PMREMGenerator(this.renderer)
-    const envScene = new Scene()
-    const envSky = this.sky.clone()
-    envSky.material = (this.sky.material as Material).clone()
-    envSky.geometry = this.sky.geometry.clone()
-    envScene.add(envSky)
-    const target = pmrem.fromScene(envScene, 0.02)
-    this.envMap = target.texture
-    this.scene.environment = this.envMap
-    envSky.geometry.dispose()
-    ;(envSky.material as Material).dispose()
-    pmrem.dispose()
+    try {
+      const pmrem = new PMREMGenerator(this.renderer)
+      const envScene = new Scene()
+      const envSky = this.sky.clone()
+      envSky.material = (this.sky.material as Material).clone()
+      envSky.geometry = this.sky.geometry.clone()
+      envScene.add(envSky)
+      const target = pmrem.fromScene(envScene, 0.02)
+      this.envMap = target.texture
+      this.scene.environment = this.envMap
+      envSky.geometry.dispose()
+      ;(envSky.material as Material).dispose()
+      pmrem.dispose()
+    } catch {
+      this.scene.environment = null
+      this.envMap = null
+    }
+  }
+
+  private guardShaders() {
+    try {
+      this.renderer.compile(this.scene, this.camera)
+    } catch {
+      this.renderer.shadowMap.enabled = false
+      this.material.uniforms.uShadowOn.value = 0
+      ;(this.lip.material as ShaderMaterial).uniforms.uShadowOn.value = 0
+      return
+    }
+    const gl = this.renderer.getContext()
+    const materials = [this.material, this.lip.material as ShaderMaterial, this.sky.material as ShaderMaterial]
+    const failed = materials.some((material) => {
+      const program = (this.renderer.properties.get(material) as { currentProgram?: { program?: WebGLProgram } }).currentProgram?.program
+      return program != null && !gl.getProgramParameter(program, gl.LINK_STATUS)
+    })
+    if (failed) {
+      this.renderer.shadowMap.enabled = false
+      this.material.uniforms.uShadowOn.value = 0
+      ;(this.lip.material as ShaderMaterial).uniforms.uShadowOn.value = 0
+    }
+  }
+
+  private narrowView() {
+    const { width, height } = viewportSize(this.canvas)
+    return this.constrained || width < 760 || height < 520
   }
 
   private lipIndices() {
@@ -716,6 +765,8 @@ export class SurferGame {
     window.addEventListener('keydown', this.onKeyDown)
     window.addEventListener('keyup', this.onKeyUp)
     window.addEventListener('resize', this.resize)
+    window.addEventListener('orientationchange', this.resize)
+    window.visualViewport?.addEventListener('resize', this.resize)
     this.canvas.addEventListener('pointerdown', this.onPointerDown)
   }
 
@@ -723,6 +774,8 @@ export class SurferGame {
     window.removeEventListener('keydown', this.onKeyDown)
     window.removeEventListener('keyup', this.onKeyUp)
     window.removeEventListener('resize', this.resize)
+    window.removeEventListener('orientationchange', this.resize)
+    window.visualViewport?.removeEventListener('resize', this.resize)
     this.canvas.removeEventListener('pointerdown', this.onPointerDown)
   }
 
@@ -790,8 +843,7 @@ export class SurferGame {
   }
 
   private resize = () => {
-    const width = this.canvas.clientWidth || window.innerWidth
-    const height = this.canvas.clientHeight || window.innerHeight
+    const { width, height } = viewportSize(this.canvas)
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / Math.max(1, height)
     this.camera.updateProjectionMatrix()
@@ -816,13 +868,13 @@ export class SurferGame {
     this.updateWake()
     this.updateSunScreen()
     this.post.setTime(this.time)
-    this.renderReflection()
-    this.post.composer.render()
+    if (!this.safeGpu) this.renderReflection()
+    this.post.render()
     this.raf = requestAnimationFrame(this.tick)
   }
 
   private adaptQuality() {
-    const mobile = window.innerWidth < 760
+    const mobile = this.constrained
     const cap = mobile ? 1 : 1.15
     const floor = mobile ? 0.7 : 0.75
     const current = this.renderer.getPixelRatio()
@@ -830,7 +882,7 @@ export class SurferGame {
     if (this.frameMs > 24 && current > floor) next = Math.max(floor, current - 0.1)
     else if (this.frameMs < 17 && current < cap) next = Math.min(cap, current + 0.04)
     this.post.setQuality(this.frameMs < 42)
-    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.enabled = !this.safeGpu
     if (Math.abs(next - current) > 0.01) {
       this.renderer.setPixelRatio(next)
       this.resize()
@@ -872,6 +924,10 @@ export class SurferGame {
     this.reflectCam.updateMatrixWorld()
     this.reflectCam.updateProjectionMatrix()
     const lipWas = this.lip.visible
+    const shadowWas = this.material.uniforms.uShadowOn.value
+    const reflectWas = this.material.uniforms.uReflectOn.value
+    this.material.uniforms.uShadowOn.value = 0
+    this.material.uniforms.uReflectOn.value = 0
     this.water.visible = false
     this.lip.visible = false
     this.renderer.setRenderTarget(this.reflectTarget)
@@ -880,10 +936,12 @@ export class SurferGame {
     this.renderer.setRenderTarget(null)
     this.water.visible = true
     this.lip.visible = lipWas
+    this.material.uniforms.uShadowOn.value = shadowWas
+    this.material.uniforms.uReflectOn.value = reflectWas
     this.reflectMatrix.multiplyMatrices(this.reflectCam.projectionMatrix, this.reflectCam.matrixWorldInverse)
     this.material.uniforms.uReflect.value = this.reflectTarget.texture
     this.material.uniforms.uReflectMatrix.value.copy(this.reflectMatrix)
-    this.material.uniforms.uReflectOn.value = window.innerWidth < 760 ? 0.0 : 1.0
+    this.material.uniforms.uReflectOn.value = this.safeGpu ? 0.0 : 1.0
   }
 
   private stepOcean(dt: number) {
@@ -1207,7 +1265,7 @@ export class SurferGame {
     this.vx = this.rideDir * 1.6
     this.vz = -3.2
     const takeoff = oceanSurface(this.x, this.z, this.time, this.waves)
-    const narrowTakeoff = window.innerWidth < 760
+    const narrowTakeoff = this.narrowView()
     const lens = this.rideLens(takeoff, wave, narrowTakeoff)
     this.camera.position.set(lens.x, lens.y, lens.z)
     this.look.set(lens.lookX, lens.lookY, lens.lookZ)
@@ -1490,7 +1548,8 @@ export class SurferGame {
     const riding = this.state === 'ride'
     const waveZ = incoming ? incoming.crestZ : this.z + 18
     const diving = this.diveTimer > 0
-    const narrow = window.innerWidth < 760
+    const narrow = this.narrowView()
+    const landscape = this.camera.aspect > 1.35 && viewportSize(this.canvas).height < 520
     const surface = oceanSurface(this.x, this.z, this.time, this.waves)
     const debrief = this.state === 'debrief'
     const rideWave = this.rideWave ?? incoming
@@ -1519,7 +1578,7 @@ export class SurferGame {
           : lineupZ
     const target = new Vector3(
       riding && lens ? lens.x : this.x + (narrow ? 0.15 : 0.45),
-      riding && lens ? lens.y : diving ? 2.8 : debrief ? 5.4 : narrow ? 2.05 : 2.15,
+      riding && lens ? lens.y : diving ? 2.8 : debrief ? 5.4 : landscape ? 2.28 : narrow ? 2.05 : 2.15,
       rideZ,
     )
     this.camera.position.lerp(target, 1 - Math.pow(riding ? 0.0004 : 0.0008, dt))
@@ -1538,7 +1597,8 @@ export class SurferGame {
       1 - Math.pow(0.001, dt),
     )
     this.camera.lookAt(this.look)
-    this.camera.fov += ((riding ? (narrow ? 58 : 46) : narrow ? 56 : 48) - this.camera.fov) * Math.min(1, dt * 3)
+    const targetFov = (riding ? (narrow ? 58 : 46) : narrow ? 56 : 48) + (landscape ? 6 : 0)
+    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 3)
     this.camera.updateProjectionMatrix()
   }
 

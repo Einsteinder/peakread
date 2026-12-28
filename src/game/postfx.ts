@@ -18,16 +18,18 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
+import { canUseComposer, needsSafeRenderer } from './device'
 import { gradeFragment, gradeVertex } from './shaders'
 
 export type PostFx = {
-  composer: EffectComposer
-  bloom: UnrealBloomPass
-  grade: ShaderPass
+  composer: { render: () => void }
+  bloom: UnrealBloomPass | null
+  grade: ShaderPass | null
   setSize: (width: number, height: number, pixelRatio: number) => void
   setSun: (uv: Vector2, amount: number) => void
   setTime: (time: number) => void
   setQuality: (high: boolean) => void
+  render: () => void
   dispose: () => void
 }
 
@@ -101,14 +103,53 @@ const aoShader = {
   `,
 }
 
+function drawDirect(renderer: WebGLRenderer, scene: Scene, camera: Camera) {
+  renderer.setRenderTarget(null)
+  renderer.render(scene, camera)
+}
+
+function createDirectPostFx(renderer: WebGLRenderer, scene: Scene, camera: Camera): PostFx {
+  const render = () => drawDirect(renderer, scene, camera)
+  return {
+    composer: { render },
+    bloom: null,
+    grade: null,
+    setSize() {},
+    setSun() {},
+    setTime() {},
+    setQuality() {},
+    render,
+    dispose() {},
+  }
+}
+
 export function createPostFx(
   renderer: WebGLRenderer,
   scene: Scene,
   camera: Camera,
   mobile: boolean,
 ): PostFx {
+  if (mobile || needsSafeRenderer() || !canUseComposer(renderer)) return createDirectPostFx(renderer, scene, camera)
+
+  try {
+    return createComposerPostFx(renderer, scene, camera, mobile)
+  } catch {
+    return createDirectPostFx(renderer, scene, camera)
+  }
+}
+
+function createComposerPostFx(
+  renderer: WebGLRenderer,
+  scene: Scene,
+  camera: Camera,
+  mobile: boolean,
+): PostFx {
   const depthTexture = new DepthTexture(1, 1)
-  const target = new WebGLRenderTarget(1, 1, { depthTexture })
+  const target = new WebGLRenderTarget(1, 1, {
+    depthTexture,
+    type: UnsignedByteType,
+    samples: 0,
+  })
   const composer = new EffectComposer(renderer, target)
   composer.addPass(new RenderPass(scene, camera))
 
@@ -202,8 +243,24 @@ export function createPostFx(
   const lutPass = new LUTPass({ lut, intensity: 0.38 })
   composer.addPass(lutPass)
 
+  let failed = false
+  const render = () => {
+    if (failed) {
+      drawDirect(renderer, scene, camera)
+      return
+    }
+    try {
+      composer.render()
+      const gl = renderer.getContext()
+      if (gl.isContextLost()) throw new Error('context lost')
+    } catch {
+      failed = true
+      drawDirect(renderer, scene, camera)
+    }
+  }
+
   return {
-    composer,
+    composer: { render },
     bloom,
     grade,
     setSize(width, height, pixelRatio) {
@@ -231,6 +288,7 @@ export function createPostFx(
       ao.enabled = high
       gtao.enabled = high
     },
+    render,
     dispose() {
       composer.dispose()
       bloom.dispose()

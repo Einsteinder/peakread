@@ -17,8 +17,10 @@ import {
   Vector2,
   Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
 } from 'three'
 import { buildCoast } from './coast'
+import { isConstrainedView, needsSafeRenderer, viewportSize } from './device'
 import { makeOceanGeometry } from './oceanMesh'
 import { createPostFx } from './postfx'
 import { skyFragment, skyVertex, waterFragment, waterVertex } from './shaders'
@@ -32,25 +34,38 @@ export function HomeOcean() {
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
+    const constrained = isConstrainedView()
+    const safeGpu = needsSafeRenderer()
+    const contextAttrs: WebGLContextAttributes = {
+      antialias: !safeGpu,
+      alpha: false,
+      powerPreference: safeGpu ? 'default' : 'high-performance',
+    }
     const context =
-      canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' }) ??
-      canvas.getContext('webgl', { antialias: true, powerPreference: 'high-performance' })
+      canvas.getContext('webgl2', contextAttrs) ??
+      canvas.getContext('webgl', contextAttrs)
     if (!context) return
 
-    const renderer = new WebGLRenderer({ canvas, context, antialias: true, powerPreference: 'high-performance' })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, window.innerWidth < 760 ? 1 : 1.1))
+    const renderer = new WebGLRenderer({
+      canvas,
+      context,
+      antialias: !safeGpu,
+      powerPreference: contextAttrs.powerPreference,
+    })
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, constrained ? 1 : 1.1))
     renderer.outputColorSpace = SRGBColorSpace
     renderer.toneMapping = NoToneMapping
     renderer.toneMappingExposure = 1.12
-    renderer.shadowMap.enabled = true
+    renderer.shadowMap.enabled = !safeGpu
     renderer.shadowMap.type = PCFShadowMap
+    renderer.debug.checkShaderErrors = true
 
     const scene = new Scene()
     scene.fog = new Fog(0xb7c9ce, 150, 460)
     scene.add(new HemisphereLight(0xf4e6cc, 0x6d5a46, 1.05))
     const sun = new DirectionalLight(0xffe0b0, 3.6)
     sun.position.copy(SUN_DIR).multiplyScalar(78)
-    sun.castShadow = true
+    sun.castShadow = !safeGpu
     sun.shadow.mapSize.set(1024, 1024)
     sun.shadow.camera.near = 4
     sun.shadow.camera.far = 140
@@ -77,19 +92,24 @@ export function HomeOcean() {
     )
     scene.add(sky)
 
-    const pmrem = new PMREMGenerator(renderer)
-    const envScene = new Scene()
-    const envSky = sky.clone()
-    envSky.material = (sky.material as ShaderMaterial).clone()
-    envSky.geometry = sky.geometry.clone()
-    envScene.add(envSky)
-    const envTarget = pmrem.fromScene(envScene, 0.02)
-    scene.environment = envTarget.texture
-    envSky.geometry.dispose()
-    ;(envSky.material as ShaderMaterial).dispose()
-    pmrem.dispose()
+    let envTarget: WebGLRenderTarget | null = null
+    try {
+      const pmrem = new PMREMGenerator(renderer)
+      const envScene = new Scene()
+      const envSky = sky.clone()
+      envSky.material = (sky.material as ShaderMaterial).clone()
+      envSky.geometry = sky.geometry.clone()
+      envScene.add(envSky)
+      envTarget = pmrem.fromScene(envScene, 0.02)
+      scene.environment = envTarget.texture
+      envSky.geometry.dispose()
+      ;(envSky.material as ShaderMaterial).dispose()
+      pmrem.dispose()
+    } catch {
+      scene.environment = null
+    }
 
-    const mobile = window.innerWidth < 760
+    const mobile = constrained
     const water = new Mesh(
       makeOceanGeometry(mobile ? 80 : 120, mobile ? 96 : 140),
       new ShaderMaterial({
@@ -131,21 +151,28 @@ export function HomeOcean() {
     const coast = buildCoast()
     scene.add(coast)
 
-    const post = createPostFx(renderer, scene, camera, mobile)
+    const post = createPostFx(renderer, scene, camera, safeGpu)
+    try {
+      renderer.compile(scene, camera)
+    } catch {
+      renderer.shadowMap.enabled = false
+    }
     const wave: LiveWave = makeWave('right', -4.2)
     wave.amp = 4.5
     wave.crestZ = 36
 
     const resize = () => {
-      const width = canvas.clientWidth || window.innerWidth
-      const height = canvas.clientHeight || window.innerHeight
+      const { width, height } = viewportSize(canvas)
       renderer.setSize(width, height, false)
       camera.aspect = width / Math.max(1, height)
+      camera.fov = height < 520 && width > height ? 54 : 46
       camera.updateProjectionMatrix()
       post.setSize(width, height, renderer.getPixelRatio())
     }
     resize()
     window.addEventListener('resize', resize)
+    window.addEventListener('orientationchange', resize)
+    window.visualViewport?.addEventListener('resize', resize)
 
     let raf = 0
     let last = performance.now()
@@ -177,7 +204,7 @@ export function HomeOcean() {
       const sunWorld = camera.position.clone().addScaledVector(SUN_DIR, 180).project(camera)
       post.setSun(new Vector2(sunWorld.x * 0.5 + 0.5, sunWorld.y * 0.5 + 0.5), 1)
       post.setTime(time)
-      post.composer.render()
+      post.render()
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
@@ -185,8 +212,10 @@ export function HomeOcean() {
     return () => {
       cancelAnimationFrame(raf)
       window.removeEventListener('resize', resize)
+      window.removeEventListener('orientationchange', resize)
+      window.visualViewport?.removeEventListener('resize', resize)
       post.dispose()
-      envTarget.dispose()
+      envTarget?.dispose()
       renderer.dispose()
       water.geometry.dispose()
       ;(water.material as ShaderMaterial).dispose()
