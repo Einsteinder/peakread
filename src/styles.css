@@ -598,3 +598,24 @@ button { font: inherit; cursor: pointer; }
   .duck-btn { min-height: 36px; min-width: 78px; }
   .hud-chip { min-height: 34px; }
 }
+
+/* Score only, small and out of the way of the wave. */
+.toast.score-pop {
+  top: auto;
+  bottom: 52px;
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  background: rgba(7, 20, 24, 0.55);
+  border: 0;
+}
+
+.reset-fade {
+  position: fixed;
+  inset: 0;
+  background: #06141a;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+
+.reset-fade.is-on { opacity: 1; }

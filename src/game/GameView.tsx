@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Lang } from '../i18n'
-import { copy, outcomeLabel, t, waveKindLabel, waveTakeaway } from '../i18n'
+import { copy, t } from '../i18n'
 import { SurferGame, type GameMode, type HudState, type Labels, type SessionResult, type Toast } from './SurferGame'
 
 type GameViewProps = {
@@ -27,7 +27,7 @@ const idleHud: HudState = {
   takeoffReady: false,
   diving: false,
   sprinting: false,
-  debrief: null,
+  fading: false,
 }
 
 export function GameView({
@@ -101,22 +101,6 @@ export function GameView({
     return () => window.clearTimeout(timer)
   }, [toast])
 
-  // The debrief removes the touch controls, so their pointerup never arrives.
-  const debriefing = hud.debrief !== null
-  const [wasDebriefing, setWasDebriefing] = useState(false)
-  if (debriefing !== wasDebriefing) {
-    setWasDebriefing(debriefing)
-    setStick({ x: 0, y: 0 })
-    setHeld(null)
-  }
-
-  useEffect(() => {
-    if (!debriefing) return
-    gameRef.current?.setStick(0, 0)
-    gameRef.current?.setPaddle(false)
-  }, [debriefing])
-
-  const debrief = hud.debrief
   const riding = hud.riding
 
   return (
@@ -162,7 +146,7 @@ export function GameView({
             ) : null}
           </div>
         </div>
-        <div className={`meters ${!debrief && (hud.stamina < 72 || hud.readiness > 8 || hud.takeoffReady || hud.sprinting) ? 'is-live' : ''}`}>
+        <div className={`meters ${(hud.stamina < 72 || hud.readiness > 8 || hud.takeoffReady || hud.sprinting) ? 'is-live' : ''}`}>
           <div className="stamina">
             <span>{copy.stamina[lang]}</span>
             <div className="stamina-bar">
@@ -177,23 +161,9 @@ export function GameView({
           </div>
         </div>
         {menuOpen ? <div className="toast">{copy.paused[lang]}</div> : null}
-        {toast && !debrief && !menuOpen ? <div className="toast">{toast.text}</div> : null}
-        {debrief ? (
-          <button
-            type="button"
-            className="debrief-card"
-            onClick={() => gameRef.current?.skipDebrief()}
-          >
-            <p className="eyebrow">{copy.debrief[lang]}</p>
-            <strong>
-              {waveKindLabel(lang, debrief.kind)} · {outcomeLabel(lang, debrief.outcome)}
-            </strong>
-            <p>{waveTakeaway(lang, debrief.kind, debrief.outcome)}</p>
-            <span>
-              {copy.flow[lang]} +{debrief.flow} · {copy.skipDebrief[lang]}
-            </span>
-          </button>
-        ) : (
+        {toast && !menuOpen ? <div className="toast score-pop">{toast.text}</div> : null}
+        <div className={`reset-fade ${hud.fading ? 'is-on' : ''}`} />
+        {hud.wave === 1 ? (
           <>
             <p key={`desk-${hud.phase}-${hud.action}`} className="control-hint desktop-hint hint-fade">
               {riding ? copy.rideHintDesktop[lang] : copy.paddleHintDesktop[lang]}
@@ -202,10 +172,10 @@ export function GameView({
               {riding ? copy.rideHint[lang] : copy.paddleHint[lang]}
             </p>
           </>
-        )}
+        ) : null}
       </div>
 
-      {debrief ? null : <div
+      <div
         className="stick"
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId)
@@ -225,9 +195,9 @@ export function GameView({
         }}
       >
         <i style={{ transform: `translate(${stick.x * 28}px, ${-stick.y * 28}px)` }} />
-      </div>}
+      </div>
 
-      {debrief ? null : <div className={`action-cluster ${riding ? 'is-riding' : 'is-lineup'}`}>
+      <div className={`action-cluster ${riding ? 'is-riding' : 'is-lineup'}`}>
         {riding ? (
           <>
             <button
@@ -300,7 +270,7 @@ export function GameView({
             </button>
           </>
         )}
-      </div>}
+      </div>
     </div>
   )
 }

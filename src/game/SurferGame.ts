@@ -82,13 +82,13 @@ export type HudState = {
   readiness: number
   wave: number
   total: number
-  phase: 'lineup' | 'ride' | 'wipeout' | 'debrief'
+  phase: 'lineup' | 'ride' | 'wipeout' | 'reset'
   action: 'paddle' | 'popup' | 'kickout'
   riding: boolean
   takeoffReady: boolean
   diving: boolean
   sprinting: boolean
-  debrief: WaveLog | null
+  fading: boolean
 }
 
 export type Toast = {
@@ -132,7 +132,10 @@ type Options = {
   onEnd: (result: SessionResult) => void
 }
 
-type RiderState = 'paddle' | 'ride' | 'wipeout' | 'debrief'
+const RESET_MS = 1100
+const FADE_MS = 450
+
+type RiderState = 'paddle' | 'ride' | 'wipeout' | 'reset'
 
 const MAX_WAVES = 4
 const SUN_DIR = sunDirection()
@@ -220,8 +223,8 @@ export class SurferGame {
   private safeGpu = false
   private look = new Vector3()
   private logs: WaveLog[] = []
-  private debrief: WaveLog | null = null
-  private debriefUntil = 0
+  private needsReset = false
+  private resetUntil = 0
   private lastResolved: LiveWave | null = null
   private popupBlend = 0
   private diveTimer = 0
@@ -419,10 +422,6 @@ export class SurferGame {
   }
 
   pressPopup() {
-    if (this.state === 'debrief') {
-      this.skipDebrief()
-      return
-    }
     this.popupPressed = true
   }
 
@@ -507,7 +506,7 @@ export class SurferGame {
       return
     }
     const now = performance.now()
-    this.debriefUntil += now - this.pausedAt
+    this.resetUntil += now - this.pausedAt
     this.pausedAt = 0
     this.running = true
     this.last = now
@@ -519,9 +518,9 @@ export class SurferGame {
     this.finish()
   }
 
-  skipDebrief() {
-    if (this.state !== 'debrief') return
-    this.debriefUntil = 0
+  skipReset() {
+    if (this.state !== 'reset') return
+    this.resetUntil = 0
   }
 
   private exposeDebug() {
@@ -582,7 +581,7 @@ export class SurferGame {
         this.vx = 0
         this.vz = 0
       },
-      skipDebrief: () => this.skipDebrief(),
+      skipReset: () => this.skipReset(),
       popup: () => this.tryPopup(false),
       duck: () => this.startDuckDive(),
       pump: () => {
@@ -750,7 +749,6 @@ export class SurferGame {
   }
 
   private onPointerDown = () => {
-    if (this.state === 'debrief') this.skipDebrief()
     void this.audio.unlock()
   }
 
@@ -833,15 +831,15 @@ export class SurferGame {
     this.shake = Math.max(0, this.shake - dt * 1.8)
     this.stepOcean(dt)
 
-    if (this.state === 'debrief') {
+    if (this.state === 'reset') {
       this.floatSurfer(dt)
       this.placeSurfer(dt)
       this.updateBubbles()
-      this.updateCamera(dt)
+      // The camera holds still here, so the only jump happens behind the fade.
       this.updateSpray(this.spray, dt, 1.15)
       this.updateLipSpray(dt)
       this.updateMist(dt)
-      if (now >= this.debriefUntil) this.advanceAfterDebrief()
+      if (now >= this.resetUntil) this.advanceAfterReset()
       this.hudClock += dt
       if (this.hudClock > 0.08) {
         this.hudClock = 0
@@ -1259,11 +1257,11 @@ export class SurferGame {
     this.audio.chime()
     this.state = 'paddle'
     this.rideWave = null
-    this.beginDebrief('ride')
+    this.endWave('ride')
   }
 
   private wipe(reason: string) {
-    if (this.state === 'wipeout' || this.state === 'debrief') return
+    if (this.state === 'wipeout' || this.state === 'reset') return
     this.state = 'wipeout'
     this.wipeTimer = 1.45
     this.diveTimer = 0
@@ -1296,12 +1294,12 @@ export class SurferGame {
       this.z = guidedZ.pos
       this.vz = 0
       this.vx = 0
-      this.beginDebrief('wipeout')
+      this.endWave('wipeout')
     }
   }
 
   private resolvePasses() {
-    if (this.state === 'ride' || this.state === 'wipeout' || this.state === 'debrief') return
+    if (this.state === 'ride' || this.state === 'wipeout' || this.state === 'reset') return
     for (const wave of this.waves) {
       if (!wave.active || wave.resolved) continue
       const passed = wave.crestZ < this.z - 1.6 || (wave.crestZ < BREAK_Z - 2.2 && wave.breakT > 0.7)
@@ -1311,8 +1309,7 @@ export class SurferGame {
       if (wave.kind === 'closeout' && (this.caughtInside || this.closeoutInside) && this.diveClearLeft <= 0 && this.diveTimer <= 0) {
         this.wipe(this.labels.closeoutWipe)
       } else if (wave.kind === 'closeout' && !this.readSet) {
-        this.toast(this.labels.noRead)
-        this.beginDebrief('miss')
+        this.endWave('miss')
       } else if (
         wave.kind === 'closeout' &&
         closeoutSmartPass({ surferZ: this.z, crestZ: wave.crestZ, diving: this.diveClearLeft > 0 || this.diveTimer > 0 })
@@ -1322,15 +1319,15 @@ export class SurferGame {
         this.stamina = Math.min(100, this.stamina + 12)
         this.toast(`${this.labels.smartPass} +150`)
         this.audio.passChime()
-        this.beginDebrief('pass')
+        this.endWave('pass')
       } else {
-        this.toast(this.labels.missed)
-        this.beginDebrief('miss')
+        this.endWave('miss')
       }
     }
   }
 
-  private beginDebrief(outcome: WaveOutcome) {
+  /** Log the wave. The session only stops for a fade when the surfer has to be moved back outside. */
+  private endWave(outcome: WaveOutcome) {
     const current = this.queue[this.resolvedCount]
     const log: WaveLog = {
       kind: this.lastResolved?.kind ?? current ?? 'right',
@@ -1339,32 +1336,41 @@ export class SurferGame {
     }
     this.logs.push(log)
     this.resolvedCount += 1
-    this.debrief = log
-    this.state = 'debrief'
+    const last = this.mode === 'daily' && this.resolvedCount >= this.queue.length
+    this.needsReset = this.z < LINEUP_Z - 3
+    if (!last && !this.needsReset) {
+      this.stamina = Math.min(100, this.stamina + 16)
+      this.spawnCooldown = 0.45
+      this.emitHud()
+      return
+    }
+    this.state = 'reset'
     this.diveTimer = 0
     this.kickTimer = 0
     this.sprinting = false
     this.paddleHeld = false
-    this.debriefUntil = performance.now() + 4200
+    this.resetUntil = performance.now() + RESET_MS
     this.emitHud()
   }
 
-  private advanceAfterDebrief() {
-    this.debrief = null
-    this.state = 'paddle'
-    // A finished ride ends near the beach. Put the surfer back outside so the next set is fair.
-    if (this.z < LINEUP_Z - 3) {
-      this.z = LINEUP_Z
-      this.vx = 0
-      this.vz = 0
-      this.heading = 0
-      this.toast(this.labels.paddledBack)
-    }
-    this.stamina = Math.min(100, this.stamina + 16)
+  private advanceAfterReset() {
     if (this.mode === 'daily' && this.resolvedCount >= this.queue.length) {
       this.finish()
       return
     }
+    this.state = 'paddle'
+    // A finished ride ends near the beach. Put the surfer back outside so the next set is fair.
+    if (this.needsReset) {
+      this.z = LINEUP_Z
+      this.vx = 0
+      this.vz = 0
+      this.heading = 0
+      this.waves.length = 0
+      this.placeSurfer(0)
+      this.updateCamera(0, true)
+    }
+    this.paddleHeld = this.shiftHeld || this.jHeld
+    this.stamina = Math.min(100, this.stamina + 16)
     this.spawnCooldown = 0.45
     this.emitHud()
   }
@@ -1401,7 +1407,7 @@ export class SurferGame {
     this.surfer.position.set(surface.x, surface.y + 0.09 - plunge * 0.72, surface.z)
     this.surfer.userData.placed = { x: surface.x, y: surface.y, z: surface.z, px: this.x, pz: this.z }
     this.surfer.rotation.y = this.heading
-    const riding = this.state === 'ride' || (this.state === 'debrief' && this.popupBlend > 0.5)
+    const riding = this.state === 'ride' || (this.state === 'reset' && this.popupBlend > 0.5)
     this.prone.visible = !riding
     this.stand.visible = riding
     this.stand.position.y = riding ? (1 - this.popupBlend) * -0.08 - this.pumpBlend * 0.1 : 0
@@ -1436,7 +1442,7 @@ export class SurferGame {
     void dt
   }
 
-  private updateCamera(dt: number) {
+  private updateCamera(dt: number, snap = false) {
     const incoming = this.waves.find((wave) => wave.active && (!wave.resolved || wave.amp > 0.6))
     const riding = this.state === 'ride'
     const waveZ = incoming ? incoming.crestZ : this.z + 18
@@ -1444,37 +1450,30 @@ export class SurferGame {
     const narrow = this.narrowView()
     const landscape = this.camera.aspect > 1.35 && viewportSize(this.canvas).height < 520
     const surface = oceanSurface(this.x, this.z, this.time, this.waves)
-    const debrief = this.state === 'debrief'
     const rideWave = this.rideWave ?? incoming
     const lens = riding ? this.rideLens(surface, rideWave, narrow) : null
     const lookZ = riding && lens
       ? lens.lookZ
       : diving
         ? surface.z + 0.4
-        : debrief
-          ? surface.z + 6
           : this.z * 0.18 + waveZ * 0.82
     const lookX = riding && lens
       ? lens.lookX
       : diving
         ? surface.x
-        : debrief
-          ? surface.x
           : this.x
     const lineupZ = Math.min(this.z - (narrow ? 5.4 : 6.8), waveZ - (narrow ? 14.5 : 17.2))
     const rideZ = riding && lens
       ? lens.z
       : diving
         ? surface.z - 6.2
-        : debrief
-          ? surface.z - 13
           : lineupZ
     const target = new Vector3(
       riding && lens ? lens.x : this.x + (narrow ? 0.15 : 0.45),
-      riding && lens ? lens.y : diving ? 2.8 : debrief ? 5.4 : landscape ? 2.28 : narrow ? 2.05 : 2.15,
+      riding && lens ? lens.y : diving ? 2.8 : landscape ? 2.28 : narrow ? 2.05 : 2.15,
       rideZ,
     )
-    this.camera.position.lerp(target, 1 - Math.pow(riding ? 0.0004 : 0.0008, dt))
+    this.camera.position.lerp(target, snap ? 1 : 1 - Math.pow(riding ? 0.0004 : 0.0008, dt))
     this.keepCameraClear(rideWave, riding)
     if (this.shake > 0) {
       this.camera.position.x += (Math.random() - 0.5) * this.shake
@@ -1484,10 +1483,10 @@ export class SurferGame {
     this.look.lerp(
       new Vector3(
         lookX,
-        riding && lens ? lens.lookY : diving ? surface.y - 0.15 : debrief ? 1.4 : narrow ? 1.2 : 1.35,
+        riding && lens ? lens.lookY : diving ? surface.y - 0.15 : narrow ? 1.2 : 1.35,
         lookZ,
       ),
-      1 - Math.pow(0.001, dt),
+      snap ? 1 : 1 - Math.pow(0.001, dt),
     )
     this.camera.lookAt(this.look)
     const targetFov = (riding ? (narrow ? 58 : 46) : narrow ? 56 : 48) + (landscape ? 6 : 0)
@@ -1726,7 +1725,7 @@ export class SurferGame {
     const paddling = this.state === 'paddle' && Math.hypot(this.vx, this.vz) > 0.4
     this.material.uniforms.uStroke.value = this.diveTimer > 0 ? 0.2 : this.sprinting ? 1 : paddling ? 0.7 : 0.08
     const coach = this.waves.find((wave) => wave.active && !wave.resolved)
-    this.material.uniforms.uCoach.value = this.hints && coach && this.state !== 'debrief' ? 1 : 0
+    this.material.uniforms.uCoach.value = this.hints && coach && this.state !== 'reset' ? 1 : 0
     this.material.uniforms.uCoachX.value = coach?.peakX ?? 0
     this.material.uniforms.uCoachZ.value = coach?.crestZ ?? 0
     this.material.uniforms.uCoachPeel.value = coach?.kind === 'left' ? -1 : 1
@@ -1759,15 +1758,15 @@ export class SurferGame {
       score: Math.round(this.score),
       stamina: Math.round(this.stamina),
       readiness: Math.round(this.readiness),
-      wave: Math.min(total, this.resolvedCount + (this.state === 'debrief' ? 0 : 1)),
+      wave: Math.min(total, this.resolvedCount + (this.state === 'reset' ? 0 : 1)),
       total,
-      phase: this.state === 'ride' ? 'ride' : this.state === 'wipeout' ? 'wipeout' : this.state === 'debrief' ? 'debrief' : 'lineup',
+      phase: this.state === 'ride' ? 'ride' : this.state === 'wipeout' ? 'wipeout' : this.state === 'reset' ? 'reset' : 'lineup',
       action: this.currentAction(),
       riding: this.state === 'ride',
       takeoffReady: this.takeoffReady(),
       diving: this.diveTimer > 0,
       sprinting: this.sprinting,
-      debrief: this.debrief,
+      fading: this.state === 'reset' && this.needsReset && performance.now() > this.resetUntil - FADE_MS,
     })
   }
 
